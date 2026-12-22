@@ -7,10 +7,10 @@ and the USD OIS rate interpolated to the contract's time-to-maturity:
 
     Treasury_SF_{tenor} = (Implied_Repo_2 - OIS_2) * 100   [bps]
 
-Bloomberg's implied repo assumes the CTD bond is delivered on a fixed date
-(the last delivery day of the contract month). When carry is negative, the
-short's delivery option makes early delivery optimal, so this assumption
-biases the implied repo. See ``calc_basis_delivery_adjusted.py`` for the
+Bloomberg's implied repo assumes the CTD bond is delivered on a fixed date,
+the contract's last delivery day. When carry is negative, the short's
+delivery option can make early delivery optimal, and the fixed date then
+understates the implied repo. See ``calc_basis_delivery_adjusted.py`` for the
 delivery-timing-adjusted alternative.
 
 Ported from the ftsfr monorepo (``src/basis_treas_sf/calc_basis_treas_sf.py``).
@@ -18,7 +18,6 @@ Ported from the ftsfr monorepo (``src/basis_treas_sf/calc_basis_treas_sf.py``).
 
 from __future__ import annotations
 
-import calendar
 from datetime import datetime
 from pathlib import Path
 
@@ -27,6 +26,7 @@ import pandas as pd
 
 from settings import config
 import format_bbg_basis_treas_sf
+from format_bbg_basis_treas_sf import DELIVERY_DAY
 
 DATA_DIR = config("DATA_DIR")
 
@@ -70,12 +70,16 @@ def rolling_outlier_flag(
     window_days: int = 45,
     threshold: int = 10,
 ) -> pd.DataFrame:
-    """Flag outliers using a rolling +/- window_days per group based on MAD.
+    """Flag outliers with the authors' rule, per group.
 
-    A value is flagged when its absolute deviation from the window median
-    (window excludes the value itself) is at least ``threshold`` times the
-    window's mean absolute deviation. Returns a copy with a boolean column
-    ``bad_price``.
+    1. Each value's distance from the median of the other values within
+       +/- ``window_days``.
+    2. The mean of these distances over the same window, again without the
+       value itself. Each neighbor's distance is from its OWN window median.
+    3. The value is flagged when (1) is at least ``threshold`` times (2).
+
+    Returns a copy with a boolean column ``bad_price``. The window reaches
+    ``window_days`` ahead, so the flag is not known in real time.
     """
     df = df.copy()
     df["bad_price"] = False
@@ -83,24 +87,24 @@ def rolling_outlier_flag(
     df.sort_values(date_col, inplace=True)
 
     window = np.timedelta64(window_days, "D")
-    for _, group in df.groupby(group_col):
+    for _, group in df.dropna(subset=[value_col]).groupby(group_col):
         dates = group[date_col].values
         vals = group[value_col].to_numpy(dtype=float)
-        flags = np.zeros(len(group), dtype=bool)
-        for i in range(len(group)):
-            if np.isnan(vals[i]):
-                continue
-            lo = np.searchsorted(dates, dates[i] - window, side="left")
-            hi = np.searchsorted(dates, dates[i] + window, side="right")
-            w = np.concatenate([vals[lo:i], vals[i + 1 : hi]])
-            w = w[~np.isnan(w)]
-            if w.size == 0:
-                continue
-            med = np.median(w)
-            mad = np.abs(w - med).mean()
-            if mad > 0 and abs(vals[i] - med) / mad >= threshold:
-                flags[i] = True
-        df.loc[group.index[flags], "bad_price"] = True
+        lo = np.searchsorted(dates, dates - window, side="left")
+        hi = np.searchsorted(dates, dates + window, side="right")
+        has_neighbors = np.flatnonzero(hi - lo > 1)
+
+        def neighbors(x, i):
+            return np.concatenate([x[lo[i] : i], x[i + 1 : hi[i]]])
+
+        distance = np.full(len(vals), np.nan)
+        for i in has_neighbors:
+            distance[i] = abs(vals[i] - np.median(neighbors(vals, i)))
+        mean_distance = np.full(len(vals), np.nan)
+        for i in has_neighbors:
+            mean_distance[i] = neighbors(distance, i).mean()
+        bad = (mean_distance > 0) & (distance >= threshold * mean_distance)
+        df.loc[group.index[bad], "bad_price"] = True
     return df
 
 
@@ -147,8 +151,10 @@ def compute_treasury_long(
                 month = int(row[f"Mat_Month_{version}"])
                 day = row["Mat_Day"]
                 if pd.isna(day):
-                    # Contract month beyond the sample: use last calendar day
-                    day = calendar.monthrange(year, month)[1]
+                    # Contract month not over in the sample: use its last
+                    # business day (March 28, not 29, before a Good Friday)
+                    month_end = pd.Timestamp(year, month, 1) + pd.offsets.MonthEnd(0)
+                    day = DELIVERY_DAY.rollback(month_end).day
                 return datetime(year, month, int(day))
             except Exception:
                 return pd.NaT
@@ -203,7 +209,12 @@ def compute_treasury_long(
     df_long.loc[df_long["bad_price"] & df_long["arb"].notnull(), "arb"] = np.nan
 
     # Require trading volume in the deferred contract
-    df_long = df_long[df_long["Vol_2"].notnull()].copy()
+    traded = pd.Series(True, index=df_long.index)
+    for tenor, group in df_long.groupby("Tenor"):
+        traded.loc[group.index] = format_bbg_basis_treas_sf.deferred_contract_traded(
+            group, "Vol_2", f"{tenor}Y (Bloomberg method)"
+        )
+    df_long = df_long[traded].copy()
 
     return df_long
 
@@ -234,11 +245,8 @@ def compute_treasury_output(df_long: pd.DataFrame) -> pd.DataFrame:
         f"Treasury_SF_{t}Y" for t in [2, 5, 10, 20, 30]
         if f"Treasury_SF_{t}Y" in df_wide.columns
     ]
-    df_final = df_wide[out_cols].copy()
-    value_cols = [c for c in df_final.columns if c != "Date"]
-    df_final.loc[:, value_cols] = df_final[value_cols].astype(float).ffill(limit=5)
-
-    return df_final
+    # Missing days and outliers stay missing, as in the authors' code
+    return df_wide[out_cols].astype({c: float for c in out_cols[1:]})
 
 
 def calc_treasury_bbg(

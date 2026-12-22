@@ -13,14 +13,17 @@ Inputs (from DATA_DIR):
 Outputs (saved under DATA_DIR):
 - ``treasury_df.parquet``: combined long-format futures data for all tenors
 - ``last_day.parquet``: (Mat_Year, Mat_Month) -> Mat_Day (last observed
-  business day per month, used as the contract settlement proxy)
+  business day per month, used as the contract settlement proxy; without the
+  final month of the sample, which may be unfinished)
 """
 
 from __future__ import annotations
 
+import warnings
 from pathlib import Path
 
 import pandas as pd
+from pandas.tseries.holiday import GoodFriday, USFederalHolidayCalendar
 
 from settings import config
 
@@ -39,6 +42,34 @@ OIS_RENAME_MAP = {
 }
 
 
+def _bond_market_calendars():
+    """Business days for bond settlement and for futures delivery.
+
+    US federal holidays, except that New Year's Day, Juneteenth, and Veterans
+    Day on a Saturday do not close the bond market on the Friday before.
+    Good Friday is no settlement day. It is a delivery day when it falls in
+    the first week of April, with the employment report (e.g. April 2, 2010).
+    These rules are inferred from Bloomberg's implied repo, not taken from an
+    official calendar.
+    """
+    federal = USFederalHolidayCalendar().holidays("2000", "2050")
+    saturday = federal + pd.Timedelta(days=1)
+    open_friday = (federal.dayofweek == 4) & saturday.strftime("%m-%d").isin(
+        ["01-01", "06-19", "11-11"]
+    )
+    good_friday = pd.DatetimeIndex(GoodFriday.dates("2000", "2050"))
+    closed = federal[~open_friday]
+    settlement = closed.union(good_friday)
+    delivery = closed.union(good_friday[good_friday.day > 7])
+    return (
+        pd.offsets.CustomBusinessDay(holidays=settlement.to_list()),
+        pd.offsets.CustomBusinessDay(holidays=delivery.to_list()),
+    )
+
+
+SETTLEMENT_DAY, DELIVERY_DAY = _bond_market_calendars()
+
+
 def rename_ois_columns(df_ois: pd.DataFrame) -> pd.DataFrame:
     """Rename Bloomberg OIS tickers to compact labels expected downstream."""
     df = df_ois.copy()
@@ -46,14 +77,43 @@ def rename_ois_columns(df_ois: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
+def deferred_contract_traded(df: pd.DataFrame, column: str, label: str) -> pd.Series:
+    """True on the days the deferred contract itself traded.
+
+    Siriwardane, Sunderam, and Wallen keep only days with positive volume in
+    the first-deferred contract (Internet Appendix A.1.4; ``PX_VOLUME`` in
+    their data). ``column`` holds that field for one tenor. If it was never
+    pulled (absent or all missing), no day is dropped and a warning says so.
+    ``FUT_AGGTE_VOL`` is not a substitute: it sums over all listed contracts.
+    """
+    if column in df.columns:
+        volume = pd.to_numeric(df[column], errors="coerce")
+        if volume.notna().any():
+            return volume > 0
+    warnings.warn(
+        f"NO VOLUME FILTER for {label}: PX_VOLUME is not in the Bloomberg files. "
+        "Days on which the deferred contract did not trade are KEPT; the paper "
+        "drops them. The 30Y is affected most (Jan 2010-Feb 2020: 2,523 days "
+        "against the paper's 1,734, mean absolute spread 13.7 bps against 11). "
+        "Run pull_bbg_basis_treas_sf.py on a Bloomberg Terminal to get the field.",
+        stacklevel=2,
+    )
+    return pd.Series(True, index=df.index)
+
+
 def build_last_day_mapping_from_dates(dates: pd.Series) -> pd.DataFrame:
-    """Construct (Mat_Year, Mat_Month) -> Mat_Day mapping as last observed day."""
+    """Construct (Mat_Year, Mat_Month) -> Mat_Day mapping as last observed day.
+
+    The final month is left out, as in the authors' code: it may be unfinished,
+    and its last observed day is then not its last business day.
+    """
     df_dates = pd.DataFrame({"Date": pd.to_datetime(dates)})
     df_dates["Mat_Month"] = df_dates["Date"].dt.month
     df_dates["Mat_Year"] = df_dates["Date"].dt.year
     df_dates = df_dates.sort_values("Date").drop_duplicates(
         ["Mat_Year", "Mat_Month"], keep="last"
     )
+    df_dates = df_dates.iloc[:-1].copy()
     df_dates["Mat_Day"] = df_dates["Date"].dt.day
     return df_dates[["Date", "Mat_Month", "Mat_Year", "Mat_Day"]].reset_index(
         drop=True
@@ -75,7 +135,7 @@ def combine_treasury_futures_data(data_dir: Path = DATA_DIR) -> pd.DataFrame:
         df1 = pd.read_parquet(filepath_1).rename(
             columns={
                 "FUT_IMPLIED_REPO_RT": "Implied_Repo_1",
-                "FUT_AGGTE_VOL": "Vol_1",
+                "PX_VOLUME": "Vol_1",
                 "PX_LAST": "Price_1",
                 "CURRENT_CONTRACT_MONTH_YR": "Contract_1",
             }
@@ -83,7 +143,7 @@ def combine_treasury_futures_data(data_dir: Path = DATA_DIR) -> pd.DataFrame:
         df2 = pd.read_parquet(filepath_2).rename(
             columns={
                 "FUT_IMPLIED_REPO_RT": "Implied_Repo_2",
-                "FUT_AGGTE_VOL": "Vol_2",
+                "PX_VOLUME": "Vol_2",
                 "PX_LAST": "Price_2",
                 "CURRENT_CONTRACT_MONTH_YR": "Contract_2",
             }

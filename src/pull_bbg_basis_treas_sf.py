@@ -17,7 +17,9 @@ Fields pulled for each Treasury futures contract
 - CURRENT_CONTRACT_MONTH_YR: Current Contract Month/Year (e.g. "SEP 25")
 - FUT_ACTUAL_REPO_RT: Actual (term) repo rate to delivery of the CTD bond
 - FUT_AGGTE_OPEN_INT: Aggregate open interest across listed contracts
-- FUT_AGGTE_VOL: Aggregate volume across listed contracts
+- FUT_AGGTE_VOL: Aggregate volume across listed contracts (same value for the
+  near and the deferred ticker, so it cannot show whether a contract traded)
+- PX_VOLUME: Volume of the contract itself; the volume filter uses this field
 - FUT_CNVS_FACTOR: Conversion factor of the cheapest-to-deliver (CTD) bond
 - FUT_CTD_CUSIP: CUSIP of the CTD bond
 - FUT_CTD_GROSS_BASIS: CTD price minus delivery (invoice) price
@@ -60,6 +62,7 @@ OIS_TICKER_TO_LABEL = {
 
 FUTURES_FIELDS = [
     "PX_LAST",
+    "PX_VOLUME",
     "CURRENT_CONTRACT_MONTH_YR",
     "FUT_ACTUAL_REPO_RT",
     "FUT_AGGTE_OPEN_INT",

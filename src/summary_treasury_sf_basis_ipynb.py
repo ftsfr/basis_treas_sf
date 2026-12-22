@@ -26,15 +26,19 @@
 #
 # This pipeline computes the basis two ways:
 #
-# 1. **Delivery-adjusted (corrected) method** — computes the IRR from CTD
-#    bond prices (CRSP) and futures prices, *choosing the delivery date
-#    optimally* within the delivery month, the way the short who owns the
+# 1. **Delivery-adjusted (corrected) method** — computes the IRR from
+#    Bloomberg's futures and CTD bond prices, *choosing the delivery date
+#    optimally* within the delivery window, the way the short who owns the
 #    timing option would. Implemented following George Lord and Max Zhalilo
 #    (https://github.com/maxz073/p10_Siriwardane_et_al_2026).
 # 2. **Bloomberg method** — uses Bloomberg's `FUT_IMPLIED_REPO_RT`, which
-#    assumes a fixed delivery date. When carry is negative (financing cost
-#    exceeds coupon income), the short prefers to deliver *early*, and the
-#    fixed-date assumption understates the implied repo.
+#    assumes delivery on the last delivery day. When carry is negative
+#    (financing cost exceeds coupon income), the short can prefer to deliver
+#    *early*, and the fixed-date assumption understates the implied repo.
+#
+# Outliers are removed from both series with the authors' rule. Both still
+# contain days on which the deferred contract did not trade; the paper drops
+# them (see "Known open difference" in the README).
 
 # %%
 import matplotlib.pyplot as plt
@@ -78,10 +82,14 @@ stats = pd.concat(
 stats.round(2)
 
 # %% [markdown]
-# The delivery-adjusted basis is systematically *above* the Bloomberg-method
-# basis. This is the delivery option at work: the corrected IRR maximizes
-# over candidate delivery dates, so it is weakly greater than an IRR computed
-# at any fixed delivery date.
+# The table below shows the delivery-adjusted basis minus the
+# Bloomberg-method basis. The adjusted IRR is a maximum over delivery dates
+# and cannot be below its last-day value. The difference is large only when
+# early delivery is optimal (2006-2007 and 2022-2024). The two published
+# *basis* series can still differ in either direction, by up to 10 bps
+# downward: early delivery also shortens the OIS horizon, and when the OIS
+# curve is inverted the shorter rate is higher. The interpolation grids differ
+# slightly as well.
 
 # %%
 diff = (adj_wide - bbg_wide).dropna(how="all")
@@ -117,7 +125,8 @@ plt.show()
 # The corrected method records the holding period implied by the winning
 # delivery date. Sawtooth jumps between the start and the end of the
 # delivery window are the delivery option switching between early delivery
-# (negative carry) and late delivery (positive carry).
+# (negative carry) and late delivery (positive carry). Outliers and untraded
+# days are not removed from this file.
 
 # %%
 holding = pd.read_parquet(DATA_DIR / "holding_period_days.parquet").set_index("Date")

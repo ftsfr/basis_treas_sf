@@ -163,11 +163,17 @@ def task_calc_bbg():
 
 
 def task_calc_adj():
-    """Calculate the basis using delivery-adjusted implied repo (corrected)."""
+    """Calculate the basis using delivery-adjusted implied repo (corrected).
+
+    The intermediate implied-repo file keeps outliers and untraded days; only
+    the basis file is cleaned.
+    """
     return {
         "actions": ["python src/calc_basis_delivery_adjusted.py"],
         "file_dep": [
             "src/calc_basis_delivery_adjusted.py",
+            "src/calc_basis_bloomberg.py",
+            "src/format_bbg_basis_treas_sf.py",
             "src/pull_crsp_treasury.py",
             DATA_DIR / "crsp_treasury_ctd.parquet",
             DATA_DIR / "ois.parquet",

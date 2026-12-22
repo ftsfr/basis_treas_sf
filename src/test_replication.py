@@ -1,19 +1,18 @@
 """
 Replication tests against the Siriwardane-Sunderam-Wallen reference series
-(``treasury_sf_implied_rf.dta``), when available in ``data_manual/``.
+(``treasury_sf_implied_rf.dta`` in the authors' public release,
+https://github.com/esiriwardane/arbitrage-spreads-public).
 
-Adapted from the test suite by George Lord and Max Zhalilo
-(https://github.com/maxz073/p10_Siriwardane_et_al_2026). Compares, for all
-five tenors:
-1. delivery-adjusted implied repo vs ``tfut_*_rf``
-2. interpolated OIS vs ``tfut_ois_*``
-3. the basis (spread) vs ``spread_*``
-
-Each test requires the difference to be within a bps tolerance for at least
-90% of valid observations. Tests skip if the reference file or pipeline
-outputs are missing.
+The file is not part of this repository. Point the environment variable
+``TREASURY_SF_REFERENCE`` at a copy, or place one in ``data_manual/``; the
+tests skip without it. They compare:
+1. the Bloomberg-method basis, day by day (within 1 bp)
+2. the Bloomberg-method basis with Table 1 of the paper
+3. the delivery-adjusted basis, which must equal the reference when the
+   timing option is worthless and stay highly correlated with it otherwise
 """
 
+import os
 from pathlib import Path
 
 import pandas as pd
@@ -22,95 +21,60 @@ import pytest
 from settings import config
 
 DATA_DIR = Path(config("DATA_DIR"))
-MANUAL_DATA_DIR = Path(config("MANUAL_DATA_DIR"))
+REFERENCE = Path(
+    os.environ.get(
+        "TREASURY_SF_REFERENCE",
+        Path(config("MANUAL_DATA_DIR")) / "treasury_sf_implied_rf.dta",
+    )
+)
 
-TENORS = ["2Y", "5Y", "10Y", "20Y", "30Y"]
-TENOR_TO_NUM = {"2Y": 2, "5Y": 5, "10Y": 10, "20Y": 20, "30Y": 30}
-
-BPS_TOLERANCE_IRR = 75
-BPS_TOLERANCE_OIS = 25
-BPS_TOLERANCE_SPREAD = 75
-MIN_FRACTION_WITHIN = 0.90
-
-
-def _load_stata_df():
-    """Load reference data and ensure spread_* = tfut_*_rf - tfut_ois_*."""
-    path = MANUAL_DATA_DIR / "treasury_sf_implied_rf.dta"
-    if not path.exists():
-        pytest.skip(f"Replication reference data not found: {path}")
-    df = pd.read_stata(path)
-    df["date"] = pd.to_datetime(df["date"]).dt.normalize()
-    for n in TENOR_TO_NUM.values():
-        if f"spread_{n}" not in df.columns:
-            df[f"spread_{n}"] = df[f"tfut_{n}_rf"] - df[f"tfut_ois_{n}"]
-    return df
-
-
-def _load_parquet_or_skip(name: str) -> pd.DataFrame:
-    path = DATA_DIR / name
-    if not path.exists():
-        pytest.skip(f"Pipeline output not found: {path}. Run the pipeline first.")
-    df = pd.read_parquet(path)
-    if "Date" in df.columns:
-        df = df.set_index("Date")
-    df.index = pd.to_datetime(df.index).normalize()
-    return df
-
-
-def _align_dates(my_df, paper_df):
-    paper = paper_df.set_index("date")
-    common = my_df.index.intersection(paper.index).sort_values()
-    return my_df.reindex(common), paper.reindex(common)
-
-
-def _frac_within_bps(my_series, paper_series, bps_tol):
-    mask = my_series.notna() & paper_series.notna()
-    if mask.sum() == 0:
-        return 0.0
-    diff = (my_series - paper_series).abs()
-    return (diff[mask] <= bps_tol).mean()
+TENORS = [2, 5, 10, 20, 30]
+# Table 1, HBS WP 24-030, p. 61: mean ABSOLUTE spread (bps) and number of
+# days, January 2010 - February 2020
+TABLE_1 = {2: (13, 2347), 5: (12, 2388), 10: (18, 2477), 20: (17, 2494), 30: (11, 1734)}
 
 
 @pytest.fixture(scope="module")
-def paper_df():
-    return _load_stata_df()
+def reference():
+    if not REFERENCE.exists():
+        pytest.skip(f"Replication reference data not found: {REFERENCE}")
+    df = pd.read_stata(REFERENCE).set_index("date")
+    return pd.DataFrame({n: df[f"tfut_{n}_rf"] - df[f"tfut_ois_{n}"] for n in TENORS})
 
 
-def test_irr_vs_tfut_rf_all_tenors(paper_df):
-    """Delivery-adjusted IRR within 75 bps of tfut_*_rf for >= 90% of data."""
-    my_df = _load_parquet_or_skip("implied_repo_delivery_adjusted.parquet")
-    my_a, paper_a = _align_dates(my_df, paper_df)
-    for tenor in TENORS:
-        paper_col = f"tfut_{TENOR_TO_NUM[tenor]}_rf"
-        frac = _frac_within_bps(my_a[tenor], paper_a[paper_col], BPS_TOLERANCE_IRR)
-        assert frac >= MIN_FRACTION_WITHIN, (
-            f"IRR vs {paper_col} for {tenor}: {frac:.2%} within "
-            f"{BPS_TOLERANCE_IRR} bps (required >= {MIN_FRACTION_WITHIN:.0%})"
-        )
+def _load_basis(name: str) -> pd.DataFrame:
+    path = DATA_DIR / name
+    if not path.exists():
+        pytest.skip(f"Pipeline output not found: {path}. Run the pipeline first.")
+    df = pd.read_parquet(path).set_index("Date")
+    return df.rename(columns={f"Treasury_SF_{n}Y": n for n in TENORS})
 
 
-def test_ois_vs_tfut_ois_all_tenors(paper_df):
-    """Interpolated OIS within 25 bps of tfut_ois_* for >= 90% of data."""
-    my_df = _load_parquet_or_skip("ois_at_holding_period.parquet")
-    my_a, paper_a = _align_dates(my_df, paper_df)
-    for tenor in TENORS:
-        paper_col = f"tfut_ois_{TENOR_TO_NUM[tenor]}"
-        frac = _frac_within_bps(my_a[tenor], paper_a[paper_col], BPS_TOLERANCE_OIS)
-        assert frac >= MIN_FRACTION_WITHIN, (
-            f"OIS vs {paper_col} for {tenor}: {frac:.2%} within "
-            f"{BPS_TOLERANCE_OIS} bps (required >= {MIN_FRACTION_WITHIN:.0%})"
-        )
+@pytest.mark.parametrize("n", TENORS)
+def test_bloomberg_basis_equals_reference(reference, n):
+    basis = _load_basis("basis_treas_sf_bbg.parquet")
+    both = pd.concat([basis[n], reference[n]], axis=1, keys=["ours", "ref"]).dropna()
+    assert len(both) > 2_000
+    assert (both["ours"] - both["ref"]).abs().max() < 1.0
+    # Every reference day is there: the outlier rule flags no other days
+    assert len(both) == reference[n].loc[: basis.index.max()].count()
 
 
-def test_spread_vs_paper_spread_all_tenors(paper_df):
-    """Delivery-adjusted basis within 75 bps of spread_* for >= 90% of data."""
-    my_df = _load_parquet_or_skip("basis_treas_sf_adj.parquet")
-    my_df = my_df.rename(columns=lambda c: c.replace("Treasury_SF_", ""))
-    my_a, paper_a = _align_dates(my_df, paper_df)
-    for tenor in TENORS:
-        paper_col = f"spread_{TENOR_TO_NUM[tenor]}"
-        frac = _frac_within_bps(my_a[tenor], paper_a[paper_col], BPS_TOLERANCE_SPREAD)
-        assert frac >= MIN_FRACTION_WITHIN, (
-            f"Spread vs {paper_col} for {tenor}: {frac:.2%} within "
-            f"{BPS_TOLERANCE_SPREAD} bps (required >= {MIN_FRACTION_WITHIN:.0%})"
-        )
+@pytest.mark.parametrize("n", TENORS)
+def test_bloomberg_basis_matches_table_1(reference, n):
+    """On the days the authors keep (positive deferred volume)."""
+    basis = _load_basis("basis_treas_sf_bbg.parquet")[n].reindex(reference.index)
+    kept = basis[reference[n].notna()].loc["2010-01":"2020-02"].dropna()
+    mean, days = TABLE_1[n]
+    assert abs(kept.abs().mean() - mean) < 1.0
+    assert abs(len(kept) - days) <= 2
+
+
+@pytest.mark.parametrize("n", TENORS)
+def test_delivery_adjusted_basis_vs_reference(reference, n):
+    basis = _load_basis("basis_treas_sf_adj.parquet")
+    both = pd.concat([basis[n], reference[n]], axis=1, keys=["ours", "ref"]).dropna()
+    assert both["ours"].corr(both["ref"]) > 0.9
+    # 2010-2017: rates near zero, last-day delivery is optimal every day
+    quiet = both.loc["2010":"2017"]
+    assert (quiet["ours"] - quiet["ref"]).abs().median() < 1.0

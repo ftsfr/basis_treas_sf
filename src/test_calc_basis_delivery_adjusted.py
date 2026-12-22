@@ -3,23 +3,41 @@ Unit tests for the delivery-adjusted implied repo calculation.
 
 Adapted from the test suite by George Lord and Max Zhalilo
 (https://github.com/maxz073/p10_Siriwardane_et_al_2026): contract date
-helpers, the IRR formula, and OIS interpolation; plus a direct test that the
-delivery-timing option is exercised correctly (early delivery under negative
-carry, late delivery under positive carry).
+helpers, the IRR formula, and OIS interpolation; plus the bond calendar, the
+coupon schedule, the delivery-timing option, and checks that no value depends
+on later data (only whether a day is kept does, through the outlier rule). The last tests use the files in _data and skip without them.
 """
+
+import warnings
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
+import pytest
 
 from calc_basis_delivery_adjusted import (
+    TENOR_YEARS,
+    _coupon_date,
     _delivery_dates_from_contract_month,
-    _first_weekday_of_month,
+    _first_delivery_day,
     _irr_series,
-    _last_weekday_of_month,
+    _last_coupon_number,
+    _last_delivery_day,
     _parse_contract_month_yr,
+    _settlement_date,
+    accrued_interest,
+    calc_arbitrage_spread,
     calc_implied_repo_for_tenor,
+    calc_irr,
     calc_ois_at_holding_period,
+    implied_repo_on_last_delivery_day,
+    load_bond_terms,
+    load_futures_inputs,
 )
+from format_bbg_basis_treas_sf import deferred_contract_traded
+from settings import config
+
+DATA_DIR = Path(config("DATA_DIR"))
 
 
 def test_parse_contract_month_yr_valid_and_invalid_inputs():
@@ -30,25 +48,71 @@ def test_parse_contract_month_yr_valid_and_invalid_inputs():
     assert _parse_contract_month_yr(None) is None
 
 
-def test_first_and_last_weekday_handles_weekend_boundaries():
-    """First/last weekday of month skip weekends (Nov 2025: Mon 3rd, Fri 28th)."""
-    # 2025-11-01 is Saturday, so first weekday should be Monday 2025-11-03.
-    assert _first_weekday_of_month(2025, 11) == pd.Timestamp("2025-11-03")
-    # 2025-11-30 is Sunday, so last weekday should be Friday 2025-11-28.
-    assert _last_weekday_of_month(2025, 11) == pd.Timestamp("2025-11-28")
+def test_first_and_last_delivery_day():
+    """Business days of the contract month; TU and FV run into the next month."""
+    # Labor Day is no delivery day
+    assert _first_delivery_day(2025, 9) == pd.Timestamp("2025-09-02")
+    assert _last_delivery_day(2025, 9, "10Y") == pd.Timestamp("2025-09-30")
+    # March 29, 2024 was Good Friday
+    assert _last_delivery_day(2024, 3, "20Y") == pd.Timestamp("2024-03-28")
+    # December 31, 2010 was a business day (New Year's Day fell on a Saturday)
+    assert _last_delivery_day(2010, 12, "30Y") == pd.Timestamp("2010-12-31")
+    # Third business day of the next month
+    assert _last_delivery_day(2025, 9, "2Y") == pd.Timestamp("2025-10-03")
+    assert _last_delivery_day(2006, 6, "5Y") == pd.Timestamp("2006-07-06")
+    assert _last_delivery_day(2006, 3, "5Y") == pd.Timestamp("2006-03-31")
+    # Good Friday, April 2, 2010 counts as a delivery day (employment report)
+    assert _last_delivery_day(2010, 3, "2Y") == pd.Timestamp("2010-04-05")
+
+
+def test_settlement_skips_weekends_and_bond_holidays():
+    trade = pd.Series(pd.to_datetime(["2024-08-30", "2024-03-28", "2017-11-09"]))
+    expected = pd.to_datetime(["2024-09-03", "2024-04-01", "2017-11-10"])
+    assert list(_settlement_date(trade)) == list(expected)
 
 
 def test_delivery_dates_from_contract_month_maps_to_expected_columns():
     """current_contract_month_yr maps to fut_dlv_dt_first/last; invalid rows get NaT."""
-    raw = pd.DataFrame({"current_contract_month_yr": ["MAR 25", "NOV 25", "BAD 25"]})
-    out = _delivery_dates_from_contract_month(raw)
+    raw = pd.DataFrame({"current_contract_month_yr": ["MAR 25", "SEP 25", "BAD 25"]})
+    out = _delivery_dates_from_contract_month(raw, "10Y")
 
     assert out.loc[0, "fut_dlv_dt_first"] == pd.Timestamp("2025-03-03")
     assert out.loc[0, "fut_dlv_dt_last"] == pd.Timestamp("2025-03-31")
-    assert out.loc[1, "fut_dlv_dt_first"] == pd.Timestamp("2025-11-03")
-    assert out.loc[1, "fut_dlv_dt_last"] == pd.Timestamp("2025-11-28")
+    assert out.loc[1, "fut_dlv_dt_first"] == pd.Timestamp("2025-09-02")
+    assert out.loc[1, "fut_dlv_dt_last"] == pd.Timestamp("2025-09-30")
     assert pd.isna(out.loc[2, "fut_dlv_dt_first"])
     assert pd.isna(out.loc[2, "fut_dlv_dt_last"])
+
+
+def test_coupon_dates_keep_the_month_end():
+    """Month-end maturities pay on month-ends; others keep the day of the month."""
+    maturity = pd.Series(pd.to_datetime(["2026-05-31", "2025-08-31", "2030-05-15"]))
+    one = _coupon_date(maturity, pd.Series([1, 1, 1]))
+    assert list(one) == list(pd.to_datetime(["2025-11-30", "2025-02-28", "2029-11-15"]))
+    # June 30 is a month-end, so the coupon before it is on December 31
+    june = pd.Series(pd.to_datetime(["2026-06-30"]))
+    assert _coupon_date(june, pd.Series([1])).iloc[0] == pd.Timestamp("2025-12-31")
+    three = _coupon_date(maturity, pd.Series([2, 3, 2]))
+    assert list(three) == list(
+        pd.to_datetime(["2025-05-31", "2024-02-29", "2029-05-15"])
+    )
+
+
+def test_last_coupon_number_on_and_around_a_coupon_date():
+    maturity = pd.Series(pd.to_datetime(["2026-05-31"] * 3))
+    on = pd.Series(pd.to_datetime(["2025-05-30", "2025-05-31", "2025-06-01"]))
+    assert list(_last_coupon_number(maturity, on)) == [3, 2, 2]
+
+
+def test_accrued_interest_by_hand():
+    """31 days into a 183-day period, on a 4% note maturing May 31."""
+    out = accrued_interest(
+        pd.Series([4.0]),
+        pd.Series(pd.to_datetime(["2027-05-31"])),
+        pd.Series(pd.to_datetime(["2025-07-01"])),
+    )
+    # The coupon period runs from May 31 to November 30, 2025
+    assert np.isclose(out.iloc[0], 2.0 * 31 / 183)
 
 
 def test_irr_series_applies_formula_and_masks_invalid_rows():
@@ -81,35 +145,30 @@ def test_irr_series_applies_formula_and_masks_invalid_rows():
     assert np.isnan(out.loc[idx[3]])
 
 
-def _one_row_inputs(coupon_rate: float, futures_price: float):
-    """Synthetic single-date futures and CRSP inputs for one CTD bond.
+def _inputs(coupon_rate, futures_price, clean_price=100.0, maturity="2045-11-15"):
+    """Synthetic single-date futures and bond inputs for one CTD bond.
 
-    The contract month is March 2025 (delivery window Mar 3 - Mar 31) and no
-    coupon falls inside the window.
+    The contract month is March 2025 (delivery window Mar 3 - Mar 31).
     """
     futures = pd.DataFrame(
         {
             "Date": [pd.Timestamp("2025-02-03")],
             "px_last": [futures_price],
-            "px_volume": [1000.0],
             "fut_ctd_cusip": ["912810AA"],
             "fut_cnvs_factor": [0.9],
+            "clean_price": [clean_price],
             "current_contract_month_yr": ["MAR 25"],
         }
     )
-    futures = _delivery_dates_from_contract_month(futures)
-    crsp = pd.DataFrame(
+    futures = _delivery_dates_from_contract_month(futures, "10Y")
+    bonds = pd.DataFrame(
         {
-            "caldt": [pd.Timestamp("2025-02-03")],
             "tcusip": ["912810AA"],
-            "clean_price": [100.0],
             "coupon_rate": [coupon_rate],
-            "coupon_frequency": [2],
-            "prev_coupon_date": [pd.Timestamp("2024-11-15")],
-            "next_coupon_date": [pd.Timestamp("2025-05-15")],
+            "maturity": [pd.Timestamp(maturity)],
         }
     )
-    return futures, crsp
+    return futures, bonds
 
 
 def test_optimal_delivery_is_late_when_carry_is_positive():
@@ -117,11 +176,9 @@ def test_optimal_delivery_is_late_when_carry_is_positive():
     # When the invoice price roughly matches the dirty purchase price, the
     # gain comes from coupon accrual, which grows with the holding period:
     # the optimal delivery date is the LAST delivery day.
-    futures, crsp = _one_row_inputs(coupon_rate=12.0, futures_price=110.0)
-    out = calc_implied_repo_for_tenor(futures, crsp, "10Y")
-    assert out.loc[pd.Timestamp("2025-02-03"), "optimal_delivery_date"] == pd.Timestamp(
-        "2025-03-31"
-    )
+    futures, bonds = _inputs(coupon_rate=12.0, futures_price=110.0)
+    out = calc_implied_repo_for_tenor(futures, bonds, "10Y")
+    assert out["optimal_delivery_date"].iloc[0] == pd.Timestamp("2025-03-31")
 
 
 def test_optimal_delivery_is_early_when_carry_is_negative():
@@ -129,11 +186,131 @@ def test_optimal_delivery_is_early_when_carry_is_negative():
     # With no coupon accrual, the invoice proceeds are fixed while the
     # financing clock keeps running: the per-day return is maximized by
     # delivering on the FIRST delivery day.
-    futures, crsp = _one_row_inputs(coupon_rate=0.0, futures_price=112.0)
-    out = calc_implied_repo_for_tenor(futures, crsp, "10Y")
-    assert out.loc[pd.Timestamp("2025-02-03"), "optimal_delivery_date"] == pd.Timestamp(
-        "2025-03-03"
+    futures, bonds = _inputs(coupon_rate=0.0, futures_price=112.0)
+    out = calc_implied_repo_for_tenor(futures, bonds, "10Y")
+    assert out["optimal_delivery_date"].iloc[0] == pd.Timestamp("2025-03-03")
+
+
+def test_intervening_coupon_enters_the_implied_repo():
+    """A coupon on Feb 15 is received and reinvested until delivery."""
+    futures, bonds = _inputs(6.0, 111.0, maturity="2045-02-15")
+    out = implied_repo_on_last_delivery_day(futures, bonds).iloc[0]
+    # Settle Feb 4 (173 of 184 days accrued), coupon Feb 15, deliver Mar 31
+    # (44 of 181 days accrued, 44 days of reinvestment, 55 days held)
+    dirty = 100 + 3 * 173 / 184
+    gain = 111 * 0.9 + 3 * 44 / 181 + 3 - dirty
+    expected = 10_000 * gain / (dirty * 55 / 360 - 3 * 44 / 360)
+    assert np.isclose(out, expected)
+
+
+def test_implied_repo_is_never_below_the_last_delivery_day_value():
+    for coupon in [0.0, 2.0, 5.0, 9.0]:
+        for price in [108.0, 110.0, 111.0, 113.0]:
+            for maturity in ["2045-11-15", "2045-02-15", "2030-03-31"]:
+                futures, bonds = _inputs(coupon, price, maturity=maturity)
+                best = calc_implied_repo_for_tenor(futures, bonds, "10Y")
+                last = implied_repo_on_last_delivery_day(futures, bonds)
+                assert best["implied_repo_bps"].iloc[0] >= last.iloc[0] - 1e-9
+
+
+def _write_raw_files(folder: Path, dates, volume=None):
+    """Raw files as the two pulls save them, with random synthetic prices."""
+    n = len(dates)
+    rng = np.random.default_rng(0)
+    futures = pd.DataFrame(
+        {
+            "Date": dates,
+            "PX_LAST": 110 + rng.normal(0, 1, n).cumsum(),
+            "CURRENT_CONTRACT_MONTH_YR": "SEP 25",
+            "FUT_AGGTE_VOL": 1_000_000.0,
+            "FUT_CNVS_FACTOR": 0.9,
+            "FUT_CTD_CUSIP": "912810AA",
+            "FUT_CTD_GROSS_BASIS": rng.normal(10, 3, n),
+        }
     )
+    if volume is not None:
+        futures["PX_VOLUME"] = volume
+    for years in TENOR_YEARS.values():
+        futures.to_parquet(folder / f"treasury_{years}y_2.parquet", index=False)
+    pd.DataFrame(
+        {
+            "tcusip": ["912810AA"],
+            "caldt": [dates[0]],
+            "coupon_rate": [4.0],
+            "tmatdt": [pd.Timestamp("2032-05-31")],
+        }
+    ).to_parquet(folder / "crsp_treasury_ctd.parquet", index=False)
+    pd.DataFrame(
+        {
+            "Date": dates,
+            "USSOB CMPN Curncy": 4.3 + rng.normal(0, 0.02, n),
+            "USSOF CMPN Curncy": 4.1 + rng.normal(0, 0.02, n),
+        }
+    ).to_parquet(folder / "ois.parquet", index=False)
+
+
+def _spread(folder: Path) -> pd.DataFrame:
+    return calc_arbitrage_spread(*calc_irr(folder), data_dir=folder)
+
+
+@pytest.mark.filterwarnings("ignore:NO VOLUME FILTER")
+def test_no_value_depends_on_later_data(tmp_path):
+    """Cutting the input after day t leaves every value up to t unchanged.
+
+    Before outliers are removed; whether a day is kept depends on the 45 days
+    after it.
+    """
+
+    def before_cleaning():
+        implied_repo, holding = calc_irr(tmp_path)
+        return implied_repo - calc_ois_at_holding_period(holding, tmp_path)
+
+    dates = pd.bdate_range("2025-03-24", periods=30)
+    _write_raw_files(tmp_path, dates)
+    full = before_cleaning()
+    assert full.notna().all().all() and len(full) == 30
+    kept = _spread(tmp_path)
+    assert (kept - full).abs().max().max() == 0
+
+    for name in [f"treasury_{y}y_2.parquet" for y in TENOR_YEARS.values()] + [
+        "ois.parquet"
+    ]:
+        df = pd.read_parquet(tmp_path / name)
+        df[df["Date"] <= dates[11]].to_parquet(tmp_path / name, index=False)
+    pd.testing.assert_frame_equal(before_cleaning(), full.iloc[:12])
+
+
+def test_days_without_deferred_volume_are_dropped(tmp_path):
+    """The contract's own volume decides, not the aggregate volume."""
+    dates = pd.bdate_range("2025-03-24", periods=6)
+    _write_raw_files(tmp_path, dates, volume=[5.0, np.nan, 7.0, 0.0, 1.0, 2.0])
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        out = _spread(tmp_path)
+    assert list(out.dropna().index) == list(dates[[0, 2, 4, 5]])
+
+
+@pytest.mark.parametrize("untraded_noise, last_day_kept", [(True, True), (False, False)])
+def test_outliers_go_first_then_untraded_days(tmp_path, untraded_noise, last_day_kept):
+    """Same rule and order as in the Bloomberg method."""
+    dates = pd.bdate_range("2025-03-24", periods=10)
+    volume = [1.0, 0.0] * 4 + [1.0, 1.0]
+    _write_raw_files(tmp_path, dates, volume=volume)
+    basis = np.array([0.0, 100, 1, -100, 0, 100, 1, -100, 0, 60])
+    if not untraded_noise:
+        basis[[1, 3, 5, 7]] = [0, 1, 0, 1]
+    holding = pd.DataFrame({t: 150.0 for t in TENOR_YEARS}, index=dates)
+    ois = calc_ois_at_holding_period(holding, tmp_path)
+    out = calc_arbitrage_spread(ois.add(basis, axis=0), holding, tmp_path)
+    assert out.notna().iloc[-1].tolist() == [last_day_kept] * 5
+    assert out.iloc[:-1].notna().sum().tolist() == [5] * 5
+
+
+def test_missing_volume_field_keeps_all_days_and_warns():
+    df = pd.DataFrame({"FUT_AGGTE_VOL": [1.0, 2.0], "empty": [None, None]})
+    for column in ["PX_VOLUME", "empty"]:
+        with pytest.warns(UserWarning, match="NO VOLUME FILTER for 30Y"):
+            assert deferred_contract_traded(df, column, "30Y").all()
 
 
 def test_ois_interpolation_at_holding_period(tmp_path):
@@ -156,3 +333,39 @@ def test_ois_interpolation_at_holding_period(tmp_path):
     assert np.isclose(out.loc[dates[0], "10Y"], 250.0)
     # 1000d clips to the longest available node (182d) -> 4% -> 400 bps
     assert np.isclose(out.loc[dates[1], "10Y"], 400.0)
+
+
+def _need(*names):
+    for name in names:
+        if not (DATA_DIR / name).exists():
+            pytest.skip(f"Not in _data: {name}")
+
+
+@pytest.mark.filterwarnings("ignore:NO VOLUME FILTER")
+@pytest.mark.parametrize("tenor", list(TENOR_YEARS))
+def test_reproduces_bloomberg_implied_repo_on_last_delivery_day(tenor):
+    """Without the timing option, our IRR is Bloomberg's FUT_IMPLIED_REPO_RT."""
+    name = f"treasury_{TENOR_YEARS[tenor]}y_2.parquet"
+    _need(name, "crsp_treasury_ctd.parquet")
+    futures, bonds = load_futures_inputs(tenor), load_bond_terms()
+    ours = implied_repo_on_last_delivery_day(futures, bonds)
+    raw = pd.read_parquet(DATA_DIR / name).set_index("Date")
+    bloomberg = raw["FUT_IMPLIED_REPO_RT"].astype(float) * 100
+    error = (ours - bloomberg.reindex(ours.index)).abs().dropna()
+    assert len(error) > 2_000
+    assert error.median() < 0.01
+    assert (error > 0.5).mean() < 0.02
+
+    best = calc_implied_repo_for_tenor(futures, bonds, tenor)["implied_repo_bps"]
+    assert (best - ours).min() > -1e-6
+
+
+def test_accrued_interest_matches_crsp():
+    _need("crsp_treasury_ctd.parquet")
+    df = pd.read_parquet(
+        DATA_DIR / "crsp_treasury_ctd.parquet",
+        columns=["caldt", "tmatdt", "coupon_rate", "accrued_interest_begin"],
+    ).astype({"coupon_rate": float, "accrued_interest_begin": float})
+    ours = accrued_interest(df["coupon_rate"], df["tmatdt"], df["caldt"])
+    wrong = (ours - df["accrued_interest_begin"]).abs() > 1e-4
+    assert wrong.mean() < 0.005

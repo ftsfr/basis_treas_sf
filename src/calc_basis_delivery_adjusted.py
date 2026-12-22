@@ -12,10 +12,10 @@ USD OIS rate interpolated to the realized holding period:
 Why this matters: the short futures position owns the timing option -- it
 chooses *when* in the delivery month to deliver. When carry is positive
 (coupon income > financing cost), delivering on the last delivery day is
-optimal; when carry is negative, delivering on the first delivery day is
-optimal. Bloomberg's FUT_IMPLIED_REPO_RT (used in ``calc_basis_bloomberg.py``)
-fixes the delivery date, which understates the implied repo whenever the
-fixed date is not the optimal one.
+optimal; when carry is negative, delivering on the first delivery day can be
+better. Bloomberg's FUT_IMPLIED_REPO_RT (used in ``calc_basis_bloomberg.py``)
+fixes delivery on the last delivery day, which understates the implied repo
+whenever that date is not the optimal one.
 
 The IRR for a candidate delivery date :math:`T_d` is
 
@@ -29,23 +29,33 @@ reinvestment period (Act/360). The IRR is maximized over candidate delivery
 dates: first delivery day, last delivery day, and (if an intervening coupon
 falls in the window) the coupon date and its ex-coupon date.
 
+The bond price and the futures price must be observed at the same time: over
+a 100-200 day holding period, a gap of 0.25 points is worth 50-100 bps of
+implied repo. P is therefore Bloomberg's own CTD price, recovered from its
+gross basis, P = F * CF + FUT_CTD_GROSS_BASIS / 32. With this price and
+delivery on the last delivery day the formula reproduces
+FUT_IMPLIED_REPO_RT (``implied_repo_on_last_delivery_day`` and its test).
+CRSP supplies only the coupon rate and the maturity date.
+
 Ported (with vectorization) from the implementation by George Lord and
 Max Zhalilo (https://github.com/maxz073/p10_Siriwardane_et_al_2026), file
 ``src/calc_spread.py``, which itself follows the Treasury spot-futures
 appendix of Siriwardane, Sunderam, and Wallen (2023), "Segmented Arbitrage".
+Differences from their code are listed in the README.
 
 Inputs (from DATA_DIR):
 - ``treasury_{tenor}y_2.parquet``: first-deferred futures contract data
-  (price, volume, CTD CUSIP, conversion factor, contract month)
-- ``crsp_treasury_ctd.parquet``: CRSP daily CTD bond data (clean price,
-  coupon rate, derived coupon schedule)
+  (price, volume, CTD CUSIP, conversion factor, gross basis, contract month)
+- ``crsp_treasury_ctd.parquet``: coupon rate and maturity of the CTD bonds
 - ``ois.parquet``: USD OIS curve
 
 Outputs (saved under DATA_DIR):
-- ``implied_repo_delivery_adjusted.parquet``: IRR by tenor (bps)
+- ``implied_repo_delivery_adjusted.parquet``: IRR by tenor (bps). Like the
+  next two files it still has the outliers and the untraded days.
 - ``holding_period_days.parquet``: optimal holding period by tenor (days)
 - ``ois_at_holding_period.parquet``: interpolated OIS by tenor (bps)
-- ``basis_treas_sf_adj.parquet``: final basis by tenor (bps, wide format)
+- ``basis_treas_sf_adj.parquet``: final basis by tenor (bps, wide format),
+  without the days that the authors' outlier rule and volume filter remove
 """
 
 from __future__ import annotations
@@ -56,7 +66,9 @@ import numpy as np
 import pandas as pd
 
 from settings import config
+from calc_basis_bloomberg import rolling_outlier_flag
 import format_bbg_basis_treas_sf
+from format_bbg_basis_treas_sf import DELIVERY_DAY, SETTLEMENT_DAY
 import pull_crsp_treasury
 
 DATA_DIR = Path(config("DATA_DIR"))
@@ -90,24 +102,23 @@ _MONTH_ABBR = {
 }  # fmt: skip
 
 
-def _first_weekday_of_month(year: int, month: int) -> pd.Timestamp:
-    """First weekday (business day) of the given month."""
-    d = pd.Timestamp(year=year, month=month, day=1)
-    if d.weekday() == 5:  # Saturday -> Monday
-        d += pd.Timedelta(days=2)
-    elif d.weekday() == 6:  # Sunday -> Monday
-        d += pd.Timedelta(days=1)
-    return d
+def _first_delivery_day(year: int, month: int) -> pd.Timestamp:
+    """First business day of the contract month."""
+    return DELIVERY_DAY.rollforward(pd.Timestamp(year=year, month=month, day=1))
 
 
-def _last_weekday_of_month(year: int, month: int) -> pd.Timestamp:
-    """Last weekday (business day) of the given month."""
-    d = pd.Timestamp(year=year, month=month, day=1) + pd.offsets.MonthEnd(0)
-    if d.weekday() == 5:  # Saturday -> Friday
-        d -= pd.Timedelta(days=1)
-    elif d.weekday() == 6:  # Sunday -> Friday
-        d -= pd.Timedelta(days=2)
-    return d
+def _last_delivery_day(year: int, month: int, tenor: str) -> pd.Timestamp:
+    """Last delivery day of a contract.
+
+    TY, US, WN: last business day of the contract month. TU and FV: third
+    business day of the next month (CME). For FV, Bloomberg's implied repo
+    uses that day from the June 2006 contract on, and month-end before.
+    """
+    month_end = pd.Timestamp(year=year, month=month, day=1) + pd.offsets.MonthEnd(0)
+    last_business_day = DELIVERY_DAY.rollback(month_end)
+    if tenor == "2Y" or (tenor == "5Y" and (year, month) >= (2006, 6)):
+        return last_business_day + 3 * DELIVERY_DAY
+    return last_business_day
 
 
 def _parse_contract_month_yr(s: str) -> tuple[int, int] | None:
@@ -129,78 +140,80 @@ def _parse_contract_month_yr(s: str) -> tuple[int, int] | None:
         return None
 
 
-def _delivery_dates_from_contract_month(raw: pd.DataFrame) -> pd.DataFrame:
-    """Compute fut_dlv_dt_first/fut_dlv_dt_last (first/last weekday of the
-    contract month) from ``current_contract_month_yr``."""
+def _delivery_dates_from_contract_month(raw: pd.DataFrame, tenor: str) -> pd.DataFrame:
+    """Compute fut_dlv_dt_first/fut_dlv_dt_last (first/last delivery day of
+    the contract) from ``current_contract_month_yr``."""
     raw = raw.copy()
-    first_dates = []
-    last_dates = []
-    for val in raw["current_contract_month_yr"]:
+    first, last = {}, {}
+    for val in raw["current_contract_month_yr"].unique():
         parsed = _parse_contract_month_yr(val)
-        if parsed is None:
-            first_dates.append(pd.NaT)
-            last_dates.append(pd.NaT)
-        else:
-            year, month = parsed
-            first_dates.append(_first_weekday_of_month(year, month))
-            last_dates.append(_last_weekday_of_month(year, month))
-    raw["fut_dlv_dt_first"] = first_dates
-    raw["fut_dlv_dt_last"] = last_dates
+        first[val] = pd.NaT if parsed is None else _first_delivery_day(*parsed)
+        last[val] = pd.NaT if parsed is None else _last_delivery_day(*parsed, tenor)
+    raw["fut_dlv_dt_first"] = pd.to_datetime(raw["current_contract_month_yr"].map(first))
+    raw["fut_dlv_dt_last"] = pd.to_datetime(raw["current_contract_month_yr"].map(last))
     return raw
 
 
-def _compute_ae_ic_d1_d2(merged: pd.DataFrame, delivery_col: str) -> pd.DataFrame:
-    """Accrued interest, intervening coupon, and day-count terms for the IRR.
+def _coupon_date(maturity: pd.Series, k: pd.Series) -> pd.Series:
+    """The coupon date ``k`` half-years before maturity.
 
-    Adds columns: Ae (accrued at delivery), Ab (accrued at settlement),
-    Ic (intervening coupon), d1 (settlement->delivery, Act/360),
-    d2 (coupon->delivery, Act/360).
+    A bond that matures on the last day of a month pays on the last day of
+    the month (May 31 and November 30, not May 30).
     """
-    df = merged.copy()
-    df[delivery_col] = pd.to_datetime(df[delivery_col])
-    df["caldt"] = pd.to_datetime(df["caldt"]).dt.normalize()
-    freq = df.get("coupon_frequency", 2)
-    df["coupon_cash_per_period"] = df["coupon_rate"] / freq
+    month = maturity.dt.to_period("M") - 6 * k.to_numpy()
+    month_start = month.dt.to_timestamp()
+    days_in_month = month_start.dt.days_in_month
+    day = maturity.dt.day.clip(upper=days_in_month)
+    day = day.where(~maturity.dt.is_month_end, days_in_month)
+    return month_start + pd.to_timedelta(day - 1, unit="D")
 
-    next_cpn = pd.to_datetime(df["next_coupon_date"])
-    prev_cpn = pd.to_datetime(df["prev_coupon_date"])
-    delivery = df[delivery_col]
-    last_cpn_before_delivery = prev_cpn.where(delivery < next_cpn, next_cpn)
-    period_end = next_cpn.where(delivery < next_cpn, next_cpn + pd.DateOffset(months=6))
-    period_days = (period_end - last_cpn_before_delivery).dt.days
-    accrued_days_end = (delivery - last_cpn_before_delivery).dt.days
-    df["Ae"] = df["coupon_cash_per_period"] * accrued_days_end / period_days.replace(0, 1)
 
-    # Settlement: T+1 business day (carry starts on settlement, not trade date)
-    settlement_date = df["caldt"] + pd.offsets.BDay(1)
+def _last_coupon_number(maturity: pd.Series, on: pd.Series) -> pd.Series:
+    """Smallest k such that ``_coupon_date(maturity, k)`` is on or before ``on``."""
+    months = (maturity.dt.year - on.dt.year) * 12 + maturity.dt.month - on.dt.month
+    k = -(-months // 6)
+    return k + (_coupon_date(maturity, k) > on).astype(int)
 
-    # Ab = accrued interest at settlement, so carry uses the correct dirty price
-    last_cpn_before_settlement = prev_cpn.where(settlement_date < next_cpn, next_cpn)
-    period_end_settlement = next_cpn.where(
-        settlement_date < next_cpn, next_cpn + pd.DateOffset(months=6)
-    )
-    period_days_settlement = (period_end_settlement - last_cpn_before_settlement).dt.days
-    accrued_days_settlement = (settlement_date - last_cpn_before_settlement).dt.days
-    df["Ab"] = (
-        df["coupon_cash_per_period"]
-        * accrued_days_settlement
-        / period_days_settlement.replace(0, 1)
-    )
 
-    # Ex-coupon: coupon is received by the long if caldt < ex_coupon_date and
-    # the coupon date falls on or before delivery
-    ex_coupon_date = next_cpn - pd.offsets.BDay(1)
-    df["Ic"] = 0.0
-    mask_cpn = (df["caldt"] < ex_coupon_date) & (next_cpn <= delivery)
-    df.loc[mask_cpn, "Ic"] = df.loc[mask_cpn, "coupon_cash_per_period"]
+def accrued_interest(
+    coupon_rate: pd.Series, maturity: pd.Series, on: pd.Series
+) -> pd.Series:
+    """Accrued interest per 100 face on date ``on`` (semiannual, Act/Act)."""
+    k = _last_coupon_number(maturity, on)
+    previous, following = _coupon_date(maturity, k), _coupon_date(maturity, k - 1)
+    return coupon_rate / 2 * (on - previous).dt.days / (following - previous).dt.days
 
-    # d1 = holding period from settlement to delivery (Act/360)
-    df["d1"] = (delivery - settlement_date).dt.days / 360.0
-    df["d2"] = 0.0
-    df.loc[mask_cpn, "d2"] = (
-        df.loc[mask_cpn, delivery_col] - next_cpn.loc[mask_cpn]
-    ).dt.days / 360.0
-    return df
+
+def _settlement_date(trade_date: pd.Series) -> pd.Series:
+    """Trade date plus one business day (T+1)."""
+    unique = pd.Series(trade_date.unique())
+    settle = dict(zip(unique, [d + SETTLEMENT_DAY for d in unique]))
+    return trade_date.map(settle)
+
+
+def _compute_ae_ic_d1_d2(merged: pd.DataFrame, delivery: pd.Series) -> pd.DataFrame:
+    """Accrued interest, intervening coupons, and day-count terms for the IRR.
+
+    Returns Ae (accrued at delivery), Ab (accrued at settlement), Ic (coupons
+    paid after settlement and by delivery), d1 (settlement->delivery,
+    Act/360), and d2 (coupon->delivery, Act/360; the average if two coupons).
+    """
+    settlement = merged["settlement_date"]
+    coupon, maturity = merged["coupon_rate"], merged["maturity"]
+    out = pd.DataFrame(index=merged.index)
+    out["Ab"] = accrued_interest(coupon, maturity, settlement)
+    out["Ae"] = accrued_interest(coupon, maturity, delivery)
+    out["d1"] = (delivery - settlement).dt.days / 360.0
+
+    k_settlement = _last_coupon_number(maturity, settlement)
+    n_coupons = k_settlement - _last_coupon_number(maturity, delivery)
+    out["Ic"] = coupon / 2 * n_coupons
+    days = pd.Series(0.0, index=merged.index)
+    for j in range(1, int(n_coupons.max()) + 1):
+        paid = _coupon_date(maturity, k_settlement - j)
+        days += (delivery - paid).dt.days.where(n_coupons >= j, 0)
+    out["d2"] = days / n_coupons.where(n_coupons > 0, 1) / 360.0
+    return out
 
 
 def _irr_series(
@@ -229,27 +242,31 @@ def load_futures_inputs(tenor: str, data_dir: Path = DATA_DIR) -> pd.DataFrame:
     df = pd.read_parquet(path).rename(
         columns={
             "PX_LAST": "px_last",
-            "FUT_AGGTE_VOL": "px_volume",
             "FUT_CTD_CUSIP": "fut_ctd_cusip",
+            "FUT_CTD_GROSS_BASIS": "fut_ctd_gross_basis",
             "FUT_CNVS_FACTOR": "fut_cnvs_factor",
             "CURRENT_CONTRACT_MONTH_YR": "current_contract_month_yr",
         }
     )
     df["Date"] = pd.to_datetime(df["Date"]).dt.tz_localize(None).dt.normalize()
-    df["px_last"] = pd.to_numeric(df["px_last"], errors="coerce")
-    df["px_volume"] = pd.to_numeric(df["px_volume"], errors="coerce")
-    df["fut_cnvs_factor"] = pd.to_numeric(df["fut_cnvs_factor"], errors="coerce")
+    for col in ["px_last", "fut_cnvs_factor", "fut_ctd_gross_basis"]:
+        df[col] = pd.to_numeric(df[col], errors="coerce").astype(float)
     df["fut_ctd_cusip"] = df["fut_ctd_cusip"].astype(str).str.strip().str.strip('"')
     df.loc[df["fut_ctd_cusip"].isin(["", "nan", "None", "NaN", "0"]), "fut_ctd_cusip"] = (
         pd.NA
     )
-    df = _delivery_dates_from_contract_month(df)
+    # Bloomberg's CTD clean price, observed with the futures price. The gross
+    # basis is quoted in 32nds.
+    df["clean_price"] = (
+        df["px_last"] * df["fut_cnvs_factor"] + df["fut_ctd_gross_basis"] / 32
+    )
+    df = _delivery_dates_from_contract_month(df, tenor)
     cols = [
         "Date",
         "px_last",
-        "px_volume",
         "fut_ctd_cusip",
         "fut_cnvs_factor",
+        "clean_price",
         "current_contract_month_yr",
         "fut_dlv_dt_first",
         "fut_dlv_dt_last",
@@ -257,79 +274,92 @@ def load_futures_inputs(tenor: str, data_dir: Path = DATA_DIR) -> pd.DataFrame:
     return df[cols]
 
 
-def load_crsp_inputs(data_dir: Path = DATA_DIR) -> pd.DataFrame:
-    """Load CRSP CTD bond data; normalize dates and CUSIPs."""
+def load_bond_terms(data_dir: Path = DATA_DIR) -> pd.DataFrame:
+    """Coupon rate and maturity date of each CTD bond, from CRSP.
+
+    The coupon dates stored in the CRSP file are not used: they are stepped
+    back from maturity six months at a time and are 1-3 days off for bonds
+    that mature at a month-end. ``_coupon_date`` applies the month-end rule.
+    """
     df = pull_crsp_treasury.load_CRSP_treasury_for_irr(data_dir=data_dir)
-    df = df.copy()
-    df["caldt"] = pd.to_datetime(df["caldt"]).dt.normalize()
+    df = df[["tcusip", "coupon_rate", "tmatdt"]].drop_duplicates()
+    df = df.rename(columns={"tmatdt": "maturity"})
     df["tcusip"] = df["tcusip"].astype(str).str.strip().str.strip('"')
-    for col in ["prev_coupon_date", "next_coupon_date"]:
-        df[col] = pd.to_datetime(df[col])
+    df["maturity"] = pd.to_datetime(df["maturity"])
+    df["coupon_rate"] = df["coupon_rate"].astype(float)
     return df
 
 
+def _merge_bond_terms(futures_df: pd.DataFrame, bonds: pd.DataFrame) -> pd.DataFrame:
+    """Usable futures days joined to the CTD bond's coupon and maturity."""
+    raw = futures_df.dropna(
+        subset=["clean_price", "fut_ctd_cusip", "fut_dlv_dt_first", "fut_dlv_dt_last"]
+    )
+    merged = raw.merge(
+        bonds,
+        left_on="fut_ctd_cusip",
+        right_on="tcusip",
+        how="inner",
+        validate="many_to_one",
+    )
+    merged["settlement_date"] = _settlement_date(merged["Date"])
+    return merged
+
+
+def _irr_at(merged: pd.DataFrame, delivery: pd.Series) -> pd.Series:
+    """Implied repo (bps) for delivery on the given dates."""
+    m = _compute_ae_ic_d1_d2(merged, delivery)
+    return _irr_series(
+        merged, m, merged["clean_price"], m["Ab"], merged["px_last"],
+        merged["fut_cnvs_factor"],
+    )
+
+
+def implied_repo_on_last_delivery_day(
+    futures_df: pd.DataFrame, bonds: pd.DataFrame
+) -> pd.Series:
+    """Implied repo (bps, by Date) without the timing option.
+
+    This is what Bloomberg's FUT_IMPLIED_REPO_RT reports; a check on the
+    prices, calendar, coupons, and formula used in this module.
+    """
+    merged = _merge_bond_terms(futures_df, bonds)
+    return _irr_at(merged, merged["fut_dlv_dt_last"]).set_axis(merged["Date"])
+
+
 def calc_implied_repo_for_tenor(
-    futures_df: pd.DataFrame, crsp_df: pd.DataFrame, tenor: str
+    futures_df: pd.DataFrame, bonds: pd.DataFrame, tenor: str
 ) -> pd.DataFrame:
     """IRR per date for one tenor, maximizing over candidate delivery dates.
 
     Candidate delivery dates: first delivery day, last delivery day, and (if
     an intervening coupon falls inside the window) the coupon date and its
     ex-coupon date. The maximum-IRR candidate is the short's optimal choice.
+    Each day uses only that day's prices; the series is not smoothed. Outliers
+    and untraded days are still in it; ``calc_arbitrage_spread`` removes them.
     """
-    raw = futures_df[futures_df["px_volume"] > 0].copy()
-    raw = raw.dropna(
-        subset=[
-            "px_last",
-            "fut_cnvs_factor",
-            "fut_ctd_cusip",
-            "fut_dlv_dt_first",
-            "fut_dlv_dt_last",
-        ]
-    )
-    if raw.empty:
-        return pd.DataFrame()
-
-    merged = raw.merge(
-        crsp_df,
-        left_on=["Date", "fut_ctd_cusip"],
-        right_on=["caldt", "tcusip"],
-        how="inner",
-    )
+    merged = _merge_bond_terms(futures_df, bonds)
     if merged.empty:
         return pd.DataFrame()
-    merged = merged.reset_index(drop=True)
 
-    first_dlv = pd.to_datetime(merged["fut_dlv_dt_first"]).dt.normalize()
-    last_dlv = pd.to_datetime(merged["fut_dlv_dt_last"]).dt.normalize()
-    next_cpn = pd.to_datetime(merged["next_coupon_date"]).dt.normalize()
-    ex_cpn = (next_cpn - pd.offsets.BDay(1)).dt.normalize()
+    first_dlv = merged["fut_dlv_dt_first"]
+    last_dlv = merged["fut_dlv_dt_last"]
+    # Latest coupon date by the last delivery day; the only one that can fall
+    # inside the delivery window
+    maturity = merged["maturity"]
+    cpn = _coupon_date(maturity, _last_coupon_number(maturity, last_dlv))
+    ex_cpn = cpn - pd.offsets.BDay(1)
 
     # Candidate columns in ascending date order (ties resolve to the
     # earliest candidate, matching Lord and Zhalilo's sorted iteration)
-    candidates = {
-        "first": (first_dlv, pd.Series(True, index=merged.index)),
-        "ex_coupon": (ex_cpn, (first_dlv <= ex_cpn) & (ex_cpn <= last_dlv)),
-        "coupon": (next_cpn, (first_dlv <= next_cpn) & (next_cpn <= last_dlv)),
-        "last": (last_dlv, pd.Series(True, index=merged.index)),
-    }
-
-    irr_cols = []
-    dlv_cols = []
-    for _, (dates, valid) in candidates.items():
-        temp = merged.copy()
-        temp["candidate_delivery"] = dates
-        m = _compute_ae_ic_d1_d2(temp, "candidate_delivery")
-        irr = _irr_series(
-            temp, m, temp["clean_price"], m["Ab"], temp["px_last"],
-            temp["fut_cnvs_factor"],
-        )
-        irr[~valid | dates.isna()] = np.nan
-        irr_cols.append(irr.to_numpy())
-        dlv_cols.append(dates.where(valid).to_numpy(dtype="datetime64[ns]"))
-
-    irr_mat = np.column_stack(irr_cols)
-    dlv_mat = np.column_stack(dlv_cols)
+    candidates = [
+        first_dlv,
+        ex_cpn.where(ex_cpn >= first_dlv, first_dlv),
+        cpn.where(cpn >= first_dlv, first_dlv),
+        last_dlv,
+    ]
+    irr_mat = np.column_stack([_irr_at(merged, d).to_numpy() for d in candidates])
+    dlv_mat = np.column_stack([d.to_numpy("datetime64[ns]") for d in candidates])
 
     any_valid = ~np.all(np.isnan(irr_mat), axis=1)
     best_irr = np.full(len(merged), np.nan)
@@ -339,25 +369,20 @@ def calc_implied_repo_for_tenor(
         best_irr[any_valid] = irr_mat[any_valid, best_idx]
         best_dlv[any_valid] = dlv_mat[any_valid, best_idx]
 
-    settlement = pd.to_datetime(merged["caldt"]) + pd.offsets.BDay(1)
-    holding_days = (pd.Series(best_dlv) - settlement.reset_index(drop=True)).dt.days
-
     out = pd.DataFrame(
         {
             "Date": merged["Date"],
             "tenor": tenor,
             "implied_repo_bps": best_irr,
             "optimal_delivery_date": best_dlv,
-            "holding_period_days": holding_days,
+            "holding_period_days": (
+                pd.Series(best_dlv) - merged["settlement_date"]
+            ).dt.days,
             "px_last": merged["px_last"],
-            "px_volume": merged["px_volume"],
             "fut_ctd_cusip": merged["fut_ctd_cusip"],
         }
     )
-    out = out.drop_duplicates(subset=["Date"]).set_index("Date").sort_index()
-    # 5-day centered rolling median to dampen day-count/price noise
-    out["implied_repo_bps"] = out["implied_repo_bps"].rolling(5, center=True).median()
-    return out
+    return out.drop_duplicates(subset=["Date"]).set_index("Date").sort_index()
 
 
 def calc_irr(data_dir: Path = DATA_DIR) -> tuple[pd.DataFrame, pd.DataFrame]:
@@ -366,13 +391,13 @@ def calc_irr(data_dir: Path = DATA_DIR) -> tuple[pd.DataFrame, pd.DataFrame]:
     Returns (implied_repo_df, holding_period_df), each indexed by Date with
     one column per tenor. Implied repo in bps; holding period in days.
     """
-    crsp_df = load_crsp_inputs(data_dir)
+    bonds = load_bond_terms(data_dir)
     repo_frames = []
     holding_frames = []
     for tenor in TENOR_YEARS:
         print(f">> Computing delivery-adjusted IRR for {tenor}...")
         futures_df = load_futures_inputs(tenor, data_dir)
-        one = calc_implied_repo_for_tenor(futures_df, crsp_df, tenor)
+        one = calc_implied_repo_for_tenor(futures_df, bonds, tenor)
         if not one.empty:
             repo_frames.append(
                 one[["implied_repo_bps"]].rename(columns={"implied_repo_bps": tenor})
@@ -434,15 +459,37 @@ def calc_ois_at_holding_period(
     return pd.DataFrame(out, index=common_idx, columns=tenors)
 
 
+def load_traded_days(tenor: str, data_dir: Path = DATA_DIR) -> pd.Series:
+    """True, by Date, where the first-deferred contract itself traded."""
+    df = pd.read_parquet(data_dir / f"treasury_{TENOR_YEARS[tenor]}y_2.parquet")
+    df.index = pd.to_datetime(df["Date"]).dt.tz_localize(None).dt.normalize()
+    return format_bbg_basis_treas_sf.deferred_contract_traded(
+        df, "PX_VOLUME", f"{tenor} (delivery-adjusted method)"
+    )
+
+
 def calc_arbitrage_spread(
     implied_repo_df: pd.DataFrame,
     holding_period_df: pd.DataFrame,
     data_dir: Path = DATA_DIR,
 ) -> pd.DataFrame:
-    """Spread (bps) = delivery-adjusted implied repo - OIS at holding period."""
+    """Spread (bps) = delivery-adjusted implied repo - OIS at holding period.
+
+    Cleaned like the Bloomberg series and in the authors' order: outliers
+    first (``rolling_outlier_flag``), then days without volume.
+    """
     ois_df = calc_ois_at_holding_period(holding_period_df, data_dir=data_dir)
     irr_aligned, ois_aligned = implied_repo_df.align(ois_df, join="inner", axis=0)
-    return (irr_aligned - ois_aligned[irr_aligned.columns]).sort_index()
+    spread = (irr_aligned - ois_aligned[irr_aligned.columns]).sort_index()
+    for tenor in spread.columns:
+        one = pd.DataFrame(
+            {"Date": spread.index, "Tenor": tenor, "arb": spread[tenor].to_numpy()}
+        )
+        bad = rolling_outlier_flag(one, "Tenor", "Date", "arb")["bad_price"]
+        traded = load_traded_days(tenor, data_dir)
+        traded = traded.reindex(spread.index, fill_value=False)
+        spread[tenor] = spread[tenor].where(traded.to_numpy() & ~bad.to_numpy())
+    return spread
 
 
 def load_basis_adj(data_dir: Path = DATA_DIR) -> pd.DataFrame:

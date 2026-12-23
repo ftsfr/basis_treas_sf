@@ -19,6 +19,7 @@ import sys
 from pathlib import Path
 
 import chartbook
+from doit.tools import run_once
 
 sys.path.insert(1, "./src/")
 
@@ -94,6 +95,8 @@ def task_config():
     return {
         "actions": [create_dirs],
         "targets": [DATA_DIR, OUTPUT_DIR],
+        # doit cannot fingerprint a folder, so without this the task would run every time.
+        "uptodate": [run_once],
         "verbosity": 2,
     }
 

@@ -10,16 +10,16 @@ repo_url = "https://github.com/ftsfr/basis_treas_sf"
 os_compatibility = [
     "Windows/Linux/MacOS (requires Bloomberg and WRDS)",
 ]
-requires_chartbook = ">=0.6.0"
+requires_chartbook = ">=0.7.1.dev0"
 
 [scripts]
-build = "doit"
+build = "uv run doit"
 
 [notebooks.summary_treasury_sf_basis]
 name = "summary_treasury_sf_basis"
 description = "Summary statistics and visualization of the Treasury cash-futures basis under both methods"
 path = "_output/summary_treasury_sf_basis_ipynb.ipynb"
-publishable = true
+publish = true
 
 [dataframes.ftsfr_treasury_sf_basis]
 name = "ftsfr_treasury_sf_basis"
@@ -312,7 +312,7 @@ Bloomberg first-deferred Treasury futures (`FUT_IMPLIED_REPO_RT`,
 [charts.treasury_sf_basis]
 name = "Treasury Cash-Futures Basis (Delivery-Adjusted)"
 description = "Basis by tenor using the delivery-timing-adjusted implied repo (corrected method)"
-dataframe = "ftsfr_treasury_sf_basis"
+depends_on = ["dataframe/ftsfr_treasury_sf_basis"]
 path = "./_output/treasury_sf_basis.html"
 tags = [
     "Treasury futures",
@@ -347,7 +347,7 @@ option owned by the futures short.
 [charts.treasury_sf_basis_bbg]
 name = "Treasury Cash-Futures Basis (Bloomberg Implied Repo)"
 description = "Basis by tenor using Bloomberg's FUT_IMPLIED_REPO_RT (old method)"
-dataframe = "ftsfr_treasury_sf_basis_bbg"
+depends_on = ["dataframe/ftsfr_treasury_sf_basis_bbg"]
 path = "./_output/treasury_sf_basis_bbg.html"
 tags = [
     "Treasury futures",
@@ -378,7 +378,7 @@ series.
 [charts.treasury_sf_basis_comparison]
 name = "Treasury Cash-Futures Basis: Method Comparison"
 description = "Delivery-adjusted vs Bloomberg-method basis, one panel per tenor"
-dataframe = "ftsfr_treasury_sf_basis"
+depends_on = ["dataframe/ftsfr_treasury_sf_basis"]
 path = "./_output/treasury_sf_basis_comparison.html"
 tags = [
     "Treasury futures",

@@ -1,0 +1,52 @@
+[project]
+name = "basis-treas-sf"
+version = "2026.12.0"
+description = "Treasury cash-futures (spot-futures) basis: the implied repo rate from delivering the cheapest-to-deliver bond into Treasury futures, minus a maturity-matched OIS rate. Computed two ways: with Bloomberg's fixed-delivery-date implied repo, and with a delivery-timing-adjusted implied repo that lets the short deliver optimally within the delivery window (following Lord and Zhalilo)."
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+# `uv run doit` installs exactly what uv.lock says and builds the pipeline.
+# Add a package with `uv add <package>`, which edits this list and uv.lock.
+dependencies = [
+    # A development version of ChartBook 0.7.1: the commit is under [tool.uv.sources]
+    "chartbook>=0.7.1.dev0",
+    # Data
+    "numpy==1.26.4",
+    "pandas==2.2.3",
+    "pyarrow==20.0.0",
+    # Data sources
+    "psycopg2-binary",
+    "sqlalchemy",
+    "wrds",
+    # Charts
+    "matplotlib==3.9.2",
+    "plotly==5.24.1",
+    # Build, configuration and tests
+    "doit==0.36.0",
+    "python-dotenv",
+    "pytest==8.3.3",
+    # Notebooks
+    "ipykernel",
+    "jupytext",
+    "nbconvert",
+]
+
+[project.optional-dependencies]
+# Only for pulling new data, at a computer with a Bloomberg terminal:
+# `uv run --extra bloomberg doit`
+bloomberg = [
+    "blpapi",
+    "xbbg==0.7.7",
+]
+
+[tool.uv]
+package = false
+
+[tool.uv.sources]
+# When 0.7.1 is on PyPI, remove this line and run `uv lock`
+chartbook = { git = "https://github.com/backofficedev/chartbook", rev = "d63879ec71caea8b05bdd0a1ebda4ab08e665fcd" }
+blpapi = { index = "bloomberg" }
+
+[[tool.uv.index]]
+name = "bloomberg"
+url = "https://blpapi.bloomberg.com/repository/releases/python/simple/"
+explicit = true

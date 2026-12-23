@@ -338,12 +338,13 @@ pull only requires WRDS, not Bloomberg.
 
 ## Setup
 
-1. `pip install -r requirements.txt`
+1. Install [uv](https://docs.astral.sh/uv/getting-started/installation/). On the first run it installs Python and every
+   package, at the versions in `uv.lock`
 2. Copy `.env.example` to `.env`; set `WRDS_USERNAME` (and optionally
    `BLOOMBERG_TERMINAL_OPEN=True` when a terminal is running)
-3. Run the pipeline: `doit` (answer the Bloomberg prompt, or set
+3. Run the pipeline: `uv run doit` (answer the Bloomberg prompt, or set
    `SKIP_BLOOMBERG=1` to use cached data)
-4. Run tests: `pytest src/`
+4. Run tests: `uv run pytest src/`
 
 To run the replication tests against the Siriwardane et al. reference
 series, set `TREASURY_SF_REFERENCE` to the path of their

@@ -40,6 +40,10 @@ def _check_bloomberg_terminal():
         print("BLOOMBERG_TERMINAL_OPEN=True detected, enabling Bloomberg pull...")
         return True
 
+    # Nobody to answer (a script, CI): use the data on disk
+    if not sys.stdin.isatty():
+        print("Skipping Bloomberg pull, using existing data...")
+        return False
     response = input("Bloomberg terminal open? [y/N/quit]: ").lower().strip()
     if response in ("n", "no", "q", "quit"):
         raise SystemExit("Exiting.")

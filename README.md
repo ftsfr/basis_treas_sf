@@ -340,11 +340,19 @@ pull only requires WRDS, not Bloomberg.
 
 1. Install [uv](https://docs.astral.sh/uv/getting-started/installation/). On the first run it installs Python and every
    package, at the versions in `uv.lock`
-2. Copy `.env.example` to `.env`; set `WRDS_USERNAME` (and optionally
-   `BLOOMBERG_TERMINAL_OPEN=True` when a terminal is running)
-3. Run the pipeline: `uv run doit` (answer the Bloomberg prompt, or set
-   `SKIP_BLOOMBERG=1` to use cached data)
+2. Copy `.env.example` to `.env`; set `WRDS_USERNAME`
+3. Run the pipeline: `uv run doit`
 4. Run tests: `uv run pytest src/`
+
+To pull from Bloomberg, open the Bloomberg Terminal on the same computer and run
+
+```bash
+BLOOMBERG_TERMINAL_OPEN=1 uv run --extra bloomberg doit
+```
+
+In PowerShell: `$env:BLOOMBERG_TERMINAL_OPEN=1; uv run --extra bloomberg doit`. This overwrites the Bloomberg files in
+`_data`. It also installs `xbbg` 0.7.7 and Bloomberg's `blpapi`. Without the setting, `uv run doit` uses the files in
+`_data` and does not contact Bloomberg.
 
 To run the replication tests against the Siriwardane et al. reference
 series, set `TREASURY_SF_REFERENCE` to the path of their

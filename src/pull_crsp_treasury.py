@@ -127,7 +127,7 @@ def pull_CRSP_treasury_for_irr(
     accrued_interest_begin, dirty_price, coupon_rate, coupon schedule fields,
     and issue/maturity dates.
     """
-    import wrds
+    from wrds_once import connection
 
     cusip_filter = ""
     if cusips:
@@ -168,9 +168,8 @@ def pull_CRSP_treasury_for_irr(
         {cusip_filter}
     """
 
-    db = wrds.Connection(wrds_username=wrds_username)
+    db = connection(wrds_username)
     df = db.raw_sql(query, date_cols=["caldt", "tdatdt", "tmatdt"])
-    db.close()
 
     df = df.rename(
         columns={

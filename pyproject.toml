@@ -7,8 +7,7 @@ requires-python = ">=3.12,<3.13"
 # `uv run doit` installs exactly what uv.lock says and builds the pipeline.
 # Add a package with `uv add <package>`, which edits this list and uv.lock.
 dependencies = [
-    # A development version of ChartBook 0.7.1: the commit is under [tool.uv.sources]
-    "chartbook>=0.7.1.dev0",
+    "chartbook>=0.8.0",
     # Data
     "numpy==1.26.4",
     "pandas==2.2.3",
@@ -42,8 +41,6 @@ bloomberg = [
 package = false
 
 [tool.uv.sources]
-# When 0.7.1 is on PyPI, remove this line and run `uv lock`
-chartbook = { git = "https://github.com/backofficedev/chartbook", rev = "d63879ec71caea8b05bdd0a1ebda4ab08e665fcd" }
 blpapi = { index = "bloomberg" }
 
 [[tool.uv.index]]

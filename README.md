@@ -2,6 +2,8 @@
 
 Daily implied repo rate of buying a Treasury and delivering it into a futures contract, minus the OIS rate of the same maturity, for five tenors, from 2004 to May 2025.
 
+**Replication.** The Bloomberg version replicates the Treasury spot-futures series of Siriwardane, Sunderam and Wallen (2025) to within 0.2 basis points on every common day, while our main version uses the best delivery date instead of the last one (see the [replication notes](docs_src/replication_notes.md#methods-summary)).
+
 ## What you get
 
 | File in `_data/` | Content |

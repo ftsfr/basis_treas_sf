@@ -21,6 +21,11 @@ description = "Summary statistics and visualization of the Treasury cash-futures
 path = "_output/summary_treasury_sf_basis_ipynb.ipynb"
 publish = true
 
+[notes.replication_notes]
+name = "Replication notes"
+description = "Method, comparisons with the papers or the source, and limits of the data"
+path = "./docs_src/replication_notes.md"
+
 [dataframes.ftsfr_treasury_sf_basis]
 name = "ftsfr_treasury_sf_basis"
 description = "Daily Treasury cash-futures basis (implied repo of the best bond and delivery day, minus OIS) for 5 tenors"

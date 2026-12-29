@@ -386,6 +386,7 @@ def task_generate_pipeline_site():
         "actions": ["chartbook docs build -f"],
         "file_dep": [
             "chartbook.toml",
+            "docs_src/replication_notes.md",
             *DATAFRAME_DOCS,
             "README.md",
             *notebook_files,

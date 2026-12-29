@@ -14,6 +14,7 @@ import calc_basis_bloomberg
 import calc_basis_delivery_adjusted
 import create_ftsfr_datasets
 import format_bbg_basis_treas_sf
+from made_up import write_crsp
 
 DATES = pd.bdate_range("2025-04-07", periods=10)
 # Tenor: (futures price, gross basis in 32nds, Bloomberg implied repo in %)
@@ -24,6 +25,10 @@ MARKET = {
     20: (117.0, 30.0, 6.0),
     30: (121.0, -60.0, 6.5),
 }
+# Tenor: maturity of the one zero-coupon bond in the basket of the September 2025 contract
+MATURITY = {
+    2: "2027-07-31", 5: "2029-12-31", 10: "2032-05-31", 20: "2044-05-15", 30: "2054-05-15",
+}  # fmt: skip
 OIS_DAYS = {
     "USSO1Z CMPN Curncy": 7,
     "USSOA CMPN Curncy": 30,
@@ -45,7 +50,7 @@ def datasets(tmp_path_factory):
                 "CURRENT_CONTRACT_MONTH_YR": "SEP 25",
                 "FUT_IMPLIED_REPO_RT": repo,
                 "FUT_CNVS_FACTOR": 0.9,
-                "FUT_CTD_CUSIP": "912810AA",
+                "FUT_CTD_CUSIP": f"BOND{tenor}",
                 "FUT_CTD_GROSS_BASIS": gross_basis,
             }
         )
@@ -57,13 +62,8 @@ def datasets(tmp_path_factory):
     # OIS in percent: 3 + days / 365, and 0.01 more on each later day
     ois = {c: 3 + d / 365 + 0.01 * np.arange(10) for c, d in OIS_DAYS.items()}
     pd.DataFrame({"Date": DATES, **ois}).to_parquet(folder / "ois.parquet", index=False)
-    pd.DataFrame(
-        {
-            "tcusip": ["912810AA"], "caldt": [DATES[0]], "coupon_rate": [0.0],
-            "clean_price": [90.0],
-            "tmatdt": [pd.Timestamp("2050-05-15")],
-        }
-    ).to_parquet(folder / "crsp_treasury_ctd.parquet", index=False)
+    bonds = [(f"BOND{n}", 0.0, "2025-01-15", end, 90.0) for n, end in MATURITY.items()]
+    write_crsp(folder, bonds, DATES)
 
     with pytest.MonkeyPatch.context() as patch:
         for module in [

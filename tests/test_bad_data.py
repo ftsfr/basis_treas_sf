@@ -2,8 +2,8 @@
 The checks that take days out of the delivery-adjusted series.
 
 A check may look only at the inputs: is this a market price, does it go with the bond
-price, is this the cheapest bond. The first part has made-up prices with known answers. The
-second part looks at days in the real data that we examined one by one.
+price. The first part has made-up prices with known answers. The second part looks at days
+in the real data that we examined one by one.
 """
 
 import numpy as np
@@ -14,12 +14,10 @@ from calc_basis_delivery_adjusted import (
     MAX_PRICE_ERROR,
     SAME_TIME_START,
     TENOR_YEARS,
-    _delivery_dates_from_contract_month,
     corrected_first_prices,
     fut_px_at_another_time,
     load_contract_prices,
     placeholder_days,
-    wrong_bond_days,
 )
 from compare_to_papers import REFERENCE, TENORS
 
@@ -141,54 +139,6 @@ def test_the_front_contract_is_a_yardstick_until_the_fifth_delivery_day():
     assert not _early(0.6, "2008-08-25")
 
 
-# --- The cheapest bond --------------------------------------------------------------------
-
-
-def _switch(new_bond_price, crsp_of_new=None, crsp_of_old=99.0, contract="SEP 25"):
-    """OLD is the CTD on the first day and NEW on the second. Same coupon and maturity, so
-    the cheaper price is the cheaper bond. One point is about 200 bp."""
-    futures = pd.DataFrame(
-        {
-            "Date": pd.to_datetime(["2025-04-07", "2025-04-08"]),
-            "px_last": 110.0,
-            "futures_price": 110.0,
-            "fut_ctd_cusip": ["OLD", "NEW"],
-            "fut_cnvs_factor": 0.9,
-            "clean_price": [99.0, new_bond_price],
-            "current_contract_month_yr": ["SEP 25", contract],
-        }
-    )
-    futures = _delivery_dates_from_contract_month(futures, "10Y")
-    bonds = pd.DataFrame(
-        {"tcusip": ["OLD", "NEW"], "coupon_rate": 4.0, "maturity": pd.Timestamp("2032-05-31")}
-    )
-    crsp = pd.DataFrame(
-        {
-            "tcusip": ["OLD", "NEW"],
-            "caldt": pd.Timestamp("2025-04-08"),
-            "clean_price": [crsp_of_old, crsp_of_new or new_bond_price],
-        }
-    )
-    return wrong_bond_days(futures, bonds, crsp).tolist()
-
-
-def test_a_new_bond_must_be_cheaper_than_the_old_one():
-    assert _switch(new_bond_price=100.0) == [False, True]
-    assert _switch(new_bond_price=98.0) == [False, False]
-    # Too close to call
-    assert _switch(new_bond_price=99.1) == [False, False]
-
-
-def test_a_gap_between_the_two_sources_is_no_proof():
-    """Bloomberg's price is 1 point above CRSP's for the new bond, so for the old one too."""
-    assert _switch(new_bond_price=100.0, crsp_of_new=99.0) == [False, False]
-
-
-def test_no_bond_check_without_a_price_or_across_a_roll():
-    assert _switch(new_bond_price=100.0, crsp_of_old=NONE) == [False, False]
-    assert _switch(new_bond_price=100.0, contract="DEC 25") == [False, False]
-
-
 # --- Days in the data that we looked at one by one ----------------------------------------
 
 
@@ -219,9 +169,6 @@ def _reason(left_out, tenor, day):
         ("20Y", "2006-07-03", "FUT_PX at another time"),
         # The old outlier rule missed this one: +129 bp between days near -110
         ("5Y", "2008-03-04", "FUT_PX at another time"),
-        # A bond that was not issued yet, and one that was CTD for a single day
-        ("5Y", "2008-02-28", "wrong bond"),
-        ("30Y", "2019-05-10", "wrong bond"),
     ],
 )
 def test_bad_days_are_left_out(basis, left_out, tenor, day, reason):

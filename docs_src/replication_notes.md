@@ -1,6 +1,7 @@
 # Replication notes: Treasury cash-futures basis
 
-The method in detail, comparisons with the papers, and limits of the data. For how to get the data, see the [README](../README.md).
+The method in detail, comparisons with the papers, and limits of the data. For how to get the data, see the
+[README](../README.md).
 
 ## How the Treasury cash-futures basis trade works
 
@@ -78,12 +79,12 @@ March 2020 when basis-trade unwinds collided with dealer balance-sheet
 constraints; futures margins spiked and the Fed bought roughly $1 trillion
 of Treasuries in three weeks.
 
-### The delivery timing option — why Bloomberg's basis is biased
+### The short's options — why Bloomberg's basis is biased
 
 The futures short owns several embedded options: the **quality option**
 (which bond to deliver), the **timing option** (when in the delivery month
-to deliver), and end-of-month/wildcard options. The timing option matters
-directly for the IRR:
+to deliver), and end-of-month/wildcard options. The first two matter
+directly for the IRR. The timing option:
 
 - **Positive carry** (coupon income > financing cost): every extra day of
   holding earns money, so the short delivers **late** (last delivery day).
@@ -104,36 +105,43 @@ rules agree when the IRR is close to the financing rate.
 
 Bloomberg's `FUT_IMPLIED_REPO_RT` instead assumes delivery on the contract's
 last delivery day. When early delivery is optimal, that *understates* the
-implied repo. The delivery-adjusted method maximizes the IRR over candidate
-delivery dates (first delivery day, last delivery day, and the CTD's
-coupon/ex-coupon dates when they fall inside the window):
+implied repo. Its cheapest-to-deliver bond (`FUT_CTD_CUSIP`) is also the cheapest one
+for the last day only. For early delivery another bond can be cheaper, so bond and day
+must be chosen together. The delivery-adjusted method maximizes the IRR over all bonds $b$
+that can be delivered and over candidate delivery dates (first delivery day, last delivery
+day, and the bond's coupon/ex-coupon dates when they fall inside the window):
 
 $$
-\text{IRR}^* = \max_{T_d \in \mathcal{D}} \text{IRR}(T_d).
+\text{IRR}^* = \max_{b,\ T_d \in \mathcal{D}} \text{IRR}(b, T_d).
 $$
 
-What the option is worth in this data, as the average increase of the implied
-repo over last-day delivery (bps):
+What the two choices are worth in this data, as the average increase of the implied
+repo over last-day delivery of Bloomberg's bond (bps):
 
 | | 2Y | 5Y | 10Y | 20Y | 30Y |
 |---|---|---|---|---|---|
-| Whole sample | 6.5 | 4.5 | 3.4 | 0.7 | 1.0 |
-| 2004–2005 | 0.0 | 0.1 | 0.0 | 0.0 | – |
-| 2006 | 30.9 | 7.2 | 9.4 | 0.1 | – |
-| 2007 | 28.9 | 8.4 | 5.2 | 0.0 | – |
-| 2008–2017 | 0.0 | 0.0 | 0.0 | 0.0 | 0.0 |
-| 2018 | 12.3 | 0.2 | 0.1 | 0.0 | 0.0 |
-| 2019 | 1.7 | 0.2 | 3.7 | 0.0 | 0.0 |
-| 2020 | 0.0 | 1.8 | 0.0 | 0.0 | 0.0 |
-| 2021 | 0.0 | 0.1 | 0.0 | 0.0 | 0.0 |
-| 2022 | 23.4 | 16.8 | 3.0 | 0.0 | 0.0 |
-| 2023 | 41.9 | 33.1 | 27.5 | 8.0 | 7.7 |
-| 2024 | 6.9 | 20.4 | 22.5 | 6.9 | 7.2 |
-| 2025, to May | 0.3 | 13.9 | 3.3 | 0.0 | 2.4 |
+| Whole sample | 11.7 | 4.4 | 3.7 | 1.2 | 1.6 |
+| of this, the date alone | 6.5 | 4.5 | 3.4 | 0.7 | 1.0 |
+| 2004–2005 | 0.0 | 0.3 | 0.2 | 0.9 | – |
+| 2006 | 33.7 | 7.2 | 9.9 | 0.2 | – |
+| 2007 | 29.2 | -3.3 | 5.2 | 0.0 | – |
+| 2008–2017 | 0.1 | 0.2 | 0.3 | 0.3 | 0.7 |
+| 2018 | 12.6 | 0.2 | 0.3 | 0.0 | 0.0 |
+| 2019 | 3.2 | 0.2 | 4.2 | 0.0 | 0.6 |
+| 2020 | 0.2 | 1.8 | 0.0 | 0.2 | 0.1 |
+| 2021 | 0.0 | 0.1 | 0.0 | 0.2 | 0.1 |
+| 2022 | 24.6 | 18.2 | 3.6 | 0.7 | 0.1 |
+| 2023 | 86.1 | 39.3 | 27.7 | 10.7 | 7.8 |
+| 2024 | 53.9 | 20.4 | 22.6 | 8.7 | 8.7 |
+| 2025, to May | 14.4 | 13.9 | 4.4 | 0.0 | 2.7 |
 
-So the option matters in years of negative carry and mostly for the shorter
-tenors. The first delivery day is optimal on 24% of days for the 2Y and 7%
-for the 20Y. The implied repo itself is never below its last-day value. From
+(The 5Y is negative in 2007 because Bloomberg's bond could not be delivered in one quarter; see
+"The bond and the delivery day" below.)
+
+So the options matter in years of negative carry and mostly for the shorter
+tenors. The first delivery day is optimal on 28% of days for the 2Y and 7%
+for the 20Y. The implied repo itself is never below that of Bloomberg's bond on
+the last day (but for that quarter of the 5Y). From
 August 25, 2008, when both series use the same prices (see "Where we deviate"),
 the two published *basis* series can still differ in either direction, by up to
 10 bps downward: early delivery also shortens the OIS horizon, and when the
@@ -144,7 +152,7 @@ differ slightly as well.
 
 | | Delivery-adjusted | Bloomberg |
 |---|---|---|
-| Implied repo | Computed from Bloomberg futures and CTD prices, maximized over delivery dates | Bloomberg `FUT_IMPLIED_REPO_RT` (last delivery day) |
+| Implied repo | Computed from futures and bond prices, maximized over bonds and delivery dates | Bloomberg `FUT_IMPLIED_REPO_RT` (last delivery day) |
 | Futures price | At the time of the bond price: `FUT_PX` before August 25, 2008, `PX_LAST` from then on | `PX_LAST` |
 | Contract | First-deferred generic (TU2, FV2, TY2, US2, WN2) | Same |
 | Financing benchmark | OIS interpolated (linear in days) to the *optimal holding period* | OIS interpolated (piecewise linear) to contract month-end |
@@ -170,7 +178,7 @@ own method; "our series" is the main one.
 | Mean, paper | 13 | 12 | 18 | 17 | 11 |
 | Mean, Bloomberg method, same days | 13.2 | 12.4 | 18.6 | 16.8 | 10.5 |
 | Mean, Bloomberg method, all days | 13.0 | 12.3 | 18.7 | 16.7 | 13.7 |
-| Mean, our series, all days | 13.8 | 12.5 | 18.8 | 16.7 | 11.8 |
+| Mean, our series, all days | 13.9 | 12.5 | 18.8 | 16.6 | 11.9 |
 | Median, paper | 12 | 9 | 15 | 13 | 9 |
 | Median, Bloomberg method, same days | 11.8 | 9.0 | 14.8 | 12.5 | 8.2 |
 | Standard deviation, paper | 9 | 11 | 15 | 14 | 10 |
@@ -190,6 +198,7 @@ is most correct. It differs only where the data show that our choice is better:
 | | The authors | Our main series | Why ours is more correct |
 |---|---|---|---|
 | Delivery date | The last one | The best one for the short | The short chooses the date. When carry is negative, the last day is not the best (see above) |
+| Bond | Bloomberg's, the cheapest for the last date | The best one together with the date | The short chooses the bond too. In the delivery month the futures price meets the price of our bond, not of Bloomberg's (see below) |
 | Futures price before August 25, 2008 | `PX_LAST` | `FUT_PX` | `PX_LAST` is from another time of the day than the bond price |
 | Unusual values | Dropped if far from the values of the 45 days before and after | Dropped only if an input is wrong | A large value can be real, and a wrong price can give a normal value. The authors' rule removes real days and misses wrong ones |
 | Days without trades | Dropped | Only the placeholder prices are dropped, until we have the volume | Not a choice: our Bloomberg files lack the field. See "Known open difference" |
@@ -202,13 +211,98 @@ What each choice does to the mean absolute basis (bps), one after the other:
 | The authors' method | 38.2 | 26.5 | 36.6 | 29.2 | 34.7 |
 | with the best delivery date | 32.3 | 24.3 | 35.0 | 28.5 | 34.4 |
 | and `FUT_PX` before August 25, 2008 | 29.7 | 24.0 | 34.8 | 27.6 | 34.4 |
-| and our checks for bad data | 30.2 | 23.8 | 35.1 | 27.6 | 29.8 |
+| and the best bond | 26.6 | 23.6 | 34.8 | 27.3 | 34.3 |
+| and our checks for bad data | 27.1 | 23.5 | 35.1 | 27.3 | 29.7 |
 | **January 2010 to February 2020** | | | | | |
 | The authors' method | 13.0 | 12.3 | 18.7 | 16.7 | 13.7 |
 | with the best delivery date | 13.7 | 12.5 | 18.8 | 16.7 | 13.7 |
 | and `FUT_PX` (no effect in these years) | 13.7 | 12.5 | 18.8 | 16.7 | 13.7 |
-| and our checks for bad data | 13.8 | 12.5 | 18.8 | 16.7 | 11.8 |
+| and the best bond | 13.9 | 12.5 | 18.9 | 16.6 | 13.8 |
+| and our checks for bad data | 13.9 | 12.5 | 18.8 | 16.6 | 11.9 |
 | Paper, Table 1 | 13 | 12 | 18 | 17 | 11 |
+
+How close is our series to the authors' own, on common days? The median distance is 0.05 to 0.11 bps in
+the period of Table 1, and the correlation is 0.94 (2Y), 0.995 (5Y), 0.997 (10Y), 0.999 (20Y), and 0.985 (30Y).
+From 2022 to February 2024 the 2Y and 5Y have no correlation with theirs any more (-0.1 and 0.0): the median distance is 70
+and 36 bps. This is the effect of the two options, and the reason to look at the evidence below.
+
+### The bond and the delivery day
+
+In 2023 the 2Y basis was -43 bps in the median with Bloomberg's bond, while the 5Y and 10Y were 9 bps above
+zero. The reason was the bond. With yields below 6% and negative carry, an old note with a low coupon is the
+cheapest on the first delivery day, and Bloomberg names the cheapest one for the last day. For example, on
+August 15, 2024 the note 91282CCZ gave 532 bps for the first delivery day of the December contract, and
+Bloomberg's 91282CHY 495. For the last day it was 425 against 486.
+
+**The proof is in the delivery month.** On its first days, the bond that will be delivered must cost what the
+futures contract pays for it. This is a test on prices that we do not use for the series (front contract instead of the deferred
+one). Average price minus futures price times conversion factor, in points, on the first four days of the delivery month, 2Y:
+
+| | Mar 23 | Jun 23 | Sep 23 | Dec 23 | Mar 24 | Jun 24 | Sep 24 | Dec 24 | Mar 25 |
+|---|---|---|---|---|---|---|---|---|---|
+| Our cheapest bond | -0.01 | -0.01 | -0.02 | -0.02 | -0.01 | 0.04 | -0.02 | 0.00 | 0.00 |
+| Bloomberg's bond | 0.10 | 0.13 | 0.20 | 0.21 | 0.20 | 0.18 | 0.12 | 0.16 | 0.13 |
+
+In the 5Y and 10Y both are the same bond on almost all days and it converges too (within 0.05 points).
+
+| Median basis (bps) | 2Y, Bloomberg's bond | 2Y, best bond | 5Y | 10Y |
+|---|---|---|---|---|
+| 2022 | -17.1 | -16.5 | -5.5 | -12.8 |
+| 2023 | -43.2 | 4.6 | 9.2 | 9.1 |
+| 2024 | -31.5 | 9.9 | 13.0 | 11.7 |
+| 2025, to May | -9.6 | 9.2 | 10.5 | 4.4 |
+
+In the other tenors, and in the 2Y until 2022, another bond is better on 4 to 9% of the days, mostly by a few bps.
+
+**Which bonds can be delivered** (`src/deliverable_bonds.py`): the rules of the exchange on the remaining term
+and the term at issue, and its formula for the conversion factors. On every day with a CRSP price of Bloomberg's
+bond, that bond is in our basket and the factors are equal to all four digits, with one exception. For the 5Y
+contract of June 2007 Bloomberg names 912828FN (due July 31, 2011). The contract asks for four years and two
+months from June 1, 2007, which is August 1, 2011. In June 2007 the futures price met the price of the next note
+(0.00 points on average) and FN was 0.08 points below it, which would have been a sure gain. So we do not use
+FN. This lowers the 5Y basis in the first quarter of 2007 by up to 92 bps; it is now about -17 bps in March.
+
+Old 7- and 10-year notes that the Treasury sold again as 2-, 3-, or 5-year notes count from that day on. CRSP
+does not say so, but the amount outstanding grows by 85 to 180% then. This finds exactly the 12 notes in the
+auction results of TreasuryDirect.
+
+**The prices.** Bloomberg gives the price of its own bond only, at the time of the futures price. For the others
+we take the CRSP price and move its yield by the gap between Bloomberg and CRSP for Bloomberg's bond on that day
+(median below 1 bp). So CRSP only says how much the bonds differ from each other. A wrong CRSP price could now
+win the search for the best bond. Without a check this happens: on March 21, 2022 the 30Y basis would rise by
+887 bps, because CRSP has Bloomberg's bond 10 bps of yield too expensive on that day. So another bond counts
+only if its CRSP yield has not moved suddenly against Bloomberg's bond: by no more than what 40 bps of implied
+repo are worth, compared with the median of the five days before. A bond that fails is left out on that day
+only, and the others stay; Bloomberg's bond is always there with Bloomberg's price. The check removes 0.6% (2Y),
+2% (5Y), 7% (30Y), 11% (10Y), and 28% (20Y) of the bonds and days. Many of these moves are real (bonds of very
+different maturity), so sometimes we miss a better bond, and the basis is then a bit too low. With a limit of 25
+or 60 bps instead, the implied repo changes on at most 17 days in any tenor.
+
+We looked at every day on which the best bond adds more than 50 bps. Outside the 2Y since December 2022 there
+are 4 such days, and all are real: 2Y on September 30, 2022, 5Y on March 22, 2023 and on February 28, 2008, and
+30Y on May 10, 2019. On the last two Bloomberg names a bond for a single day that is 380 and 150 bps worse than
+the one before and after. In the 2Y since December 2022 the gains come in long blocks with the same bond.
+
+What remains: a single wrong price below the limit. On 32 days in all tenors together another bond is better by
+more than 15 bps for just one day. We cannot tell whether these are real.
+
+**A second route without Bloomberg's bond fields.** `treasury_sf_basis_crsp.parquet` uses our basket, plain CRSP
+prices, and the futures price. It starts in December 2001; Bloomberg's bond fields start in 2004.
+
+| Against the main series (bps) | 2Y | 5Y | 10Y | 20Y | 30Y |
+|---|---|---|---|---|---|
+| Median distance, 2004 to August 22, 2008 | 2.1 | 2.0 | 3.0 | 2.7 | – |
+| Median distance, from August 25, 2008 | 4.4 | 8.3 | 12.4 | 23.3 | 32.4 |
+| 95% of the distances are below, from August 25, 2008 | 20 | 41 | 52 | 100 | 134 |
+| Median difference (this one is higher), from August 25, 2008 | 3.1 | 2.7 | 2.7 | 7.7 | 4.3 |
+| Median daily change, this series | 4.4 | 11.6 | 17.6 | 32.4 | 48.0 |
+| Median daily change, main series | 2.4 | 2.3 | 3.3 | 4.3 | 4.7 |
+| Days before the main series starts | 211 | 434 | 497 | 515 | – |
+
+So it confirms the level of the main series, also the 2Y of 2023 and 2024 (median 14 and 19 bps), but single
+days are noise from August 2008 on: PX_LAST and CRSP are of different times of the day. It has no check of the
+CRSP prices, because without Bloomberg's bond there is nothing to compare with that does not also remove real
+days.
 
 ### The futures price before August 25, 2008
 
@@ -234,7 +328,7 @@ authors' series and our Bloomberg series still have this noise before that day.
 
 ### Bad data in the main series
 
-Four checks look at the inputs of a day, never at the size of its basis
+Three checks look at the inputs of a day, never at the size of its basis
 (`bad_data_days` in `src/calc_basis_delivery_adjusted.py`). `basis_days_left_out.parquet` lists the
 days with the reason. An input error counts if it moves the implied repo by more than 40 bps. We
 chose 40 because 99% of the normal daily changes of the distance between the two contracts are
@@ -245,8 +339,7 @@ of Table 1 changes by more than 0.05 bps.
 |---|---|---|---|---|---|---|
 | 1. Placeholder price after a roll | 182 | 104 | 41 | 39 | 418 | Yes |
 | 2. First price, corrected by the next one | 2 | 1 | 1 | 4 | 6 | No, on the day of the correction |
-| 3. `FUT_PX` of another time than the bond price | 4 | 34 | 13 | 23 | 0 | Yes |
-| 4. Wrong bond | 0 | 1 | 0 | 0 | 1 | Yes |
+| 3. `FUT_PX` of another time than the bond price | 4 | 34 | 13 | 25 | 0 | Yes |
 
 **1. Placeholder price.** After a roll, Bloomberg often has no market price of the new deferred
 contract. It shows the price of the front contract, or keeps a fixed distance from it, for days. An
@@ -286,11 +379,6 @@ Where they do not, the mismatch goes into the basis nearly one for one (median 0
 After the fifth business day of its delivery month, the front contract is hardly traded and the mismatch says
 nothing about ours, so we do not check then.
 
-**4. Wrong bond.** The cheapest bond is the one with the highest implied repo. When Bloomberg changes the bond, we
-price the old one with CRSP. On 993 of the 995 changes the old bond is at most 26 bps better, which is
-the noise between the two sources. On February 28, 2008 (5Y) it is 377 bps better and on May 10, 2019 (30Y)
-152 bps. The 5Y bond of 2008 was issued one day later.
-
 ### The days that the authors' rule drops
 
 Until December 28, 2026 the main series used the authors' rule too. It dropped 48 days (5, 7, 18, 4, and
@@ -301,9 +389,9 @@ Until December 28, 2026 the main series used the authors' rule too. It dropped 4
 | Still out: placeholder | 19 | 2Y: 2013-01-02, 2018-04-02. 5Y: 2012-04-02, 2018-01-02, 2018-04-02. 10Y: 2020-09-22, 23. 30Y: 12 days after rolls in 2012, 2013, 2014, 2017, and 2020 |
 | Still out: first price corrected | 6 | 5Y: 2011-04-01. 10Y: 2013-12-20. 20Y: 2014-03-21, 2014-03-24, 2021-09-22. 30Y: 2024-12-20 |
 | Still out: `FUT_PX` of another time | 2 | 5Y: 2005-03-22. 20Y: 2006-07-03 |
-| Still out: wrong bond | 2 | 5Y: 2008-02-28. 30Y: 2019-05-10 |
+| Back in, with another bond | 4 | Bloomberg named a bond that was not the cheapest. 5Y: 2008-02-28. 30Y: 2019-05-10. 2Y: 2018-08-31, 2022-12-30 |
 | Back in: real | 16 | 15 days of the 10Y blocks of 2022-2023 (below). 2Y: 2005-03-31, when a new 2-year note became the cheapest bond; it gives the same implied repo on the next days |
-| Back in: not clear | 3 | 2Y: 2018-08-31, 2022-12-30. 5Y: 2012-12-31 (below) |
+| Back in: not clear | 1 | 5Y: 2012-12-31 (below) |
 
 **The 10Y blocks of 2022-2023 are real.** After several quarterly rolls the 10Y basis is 100-270 bps
 below zero for some days. Bloomberg's CTD is then an old 7-year note, until the next one is issued
@@ -317,13 +405,6 @@ the basis by the definition of the paper.
 
 **Days that we keep, but do not trust fully:**
 
-- 2Y, August 31, 2018 (-20 bps). Bloomberg's bond is 19 bps worse than the one of the day before and the day after.
-  That is more than usual for the 2Y, but within the noise of the other tenors.
-- 2Y, December 30, 2022 (-85 bps). The new bond is the cheapest with delivery on the last day, which is how
-  Bloomberg chooses. With early delivery the old bond is about 60 bps better. Our method takes the bond
-  from Bloomberg, so it can miss this. The same happens in the 2Y and 5Y in parts of 2023, mostly by 25-50 bps, and
-  by 60-120 bps in the 2Y at the ends of March and June 2023. Our basis is then too low. To fix it we would need the
-  prices of all deliverable bonds.
 - 5Y to 20Y, December 31, 2012 (5Y: 35 bps, normally about 11). The basis is up in the 5Y, 10Y, 20Y, and 30Y together, more
   for longer bonds. The bond market closed early, so futures and bond prices may be of different times. We have no proof.
 - Prices without a trade that do move, but not yet to the market: 30Y on June 25 to July 1 and September 23 to 25,
@@ -332,13 +413,12 @@ the basis by the definition of the paper.
 
 ### Known open difference: the volume filter
 
-Siriwardane et al. drop the days on which the first-deferred contract itself
-did not trade (Internet Appendix A.1.4; Bloomberg field `PX_VOLUME`). The
-cached Bloomberg files do not contain that field. **Until the next Bloomberg
-pull, no volume filter is applied in either series**, and the build prints a
-warning. From the main series, the placeholder prices are already gone. `pull_bbg_basis_treas_sf.py` now requests the field, and the filter
-switches on by itself once it is there. Its effect, measured with the
-authors' own volume data, January 2010–February 2020, Bloomberg method:
+Siriwardane et al. drop the days on which the first-deferred contract itself did not trade (Internet Appendix
+A.1.4; Bloomberg field `PX_VOLUME`). The cached Bloomberg files do not contain that field. **Until the next
+Bloomberg pull, no volume filter is applied in either series**, and the build prints a warning. From the main
+series, the placeholder prices are already gone. `pull_bbg_basis_treas_sf.py` now requests the field, and the
+filter switches on by itself once it is there. Its effect, measured with the authors' own volume data, January
+2010–February 2020, Bloomberg method:
 
 | | 2Y | 5Y | 10Y | 20Y | 30Y |
 |---|---|---|---|---|---|
@@ -356,18 +436,18 @@ local median, and on 65 of them the deferred contract did not trade.
 In the main series, 131, 118, 44, 30, and 572 days without a trade are left in this period (2Y to 30Y). We do
 not drop all days without `FUT_PX`: 17-28% of them had a trade. With the authors' volume data in place
 of `PX_VOLUME`, the filter and our checks work together: the main series then has 2,347,
-2,389, 2,475, 2,491, and 1,733 days in this period, and the mean absolute 30Y basis is 10.5 bps (paper: 1,734 days, 11 bps).
+2,389, 2,475, 2,491, and 1,734 days in this period, and the mean absolute 30Y basis is 10.6 bps (paper: 1,734 days, 11 bps).
 
 ### Prices in the delivery-adjusted method
 
 The bond and the futures price must be observed at the same time. Over a
 holding period of 100–200 days, a gap of 0.25 points between them is worth
-50–100 bps of implied repo. The CTD price is therefore Bloomberg's own,
+50–100 bps of implied repo. The price of Bloomberg's bond is therefore Bloomberg's own,
 recovered from its gross basis: $P = F \cdot CF + \text{GrossBasis}/32$. With
 this price and last-day delivery, the formula reproduces
 `FUT_IMPLIED_REPO_RT` with a median error of 0.0003 bps in all five tenors
-(`tests/test_calc_basis_delivery_adjusted.py`). CRSP supplies the coupon rate
-and the maturity date.
+(`tests/test_calc_basis_delivery_adjusted.py`). CRSP supplies the terms of all bonds
+and the price differences between them (see "The bond and the delivery day").
 
 ### March 2020
 
@@ -386,13 +466,15 @@ Tenor labels follow Siriwardane et al.: 2Y=TU, 5Y=FV, 10Y=TY, **20Y=US
 
 ## Tests
 
-`uv run pytest` checks four things. Tests that need the licensed data are skipped if the
+`uv run pytest` checks five things. Tests that need the licensed data are skipped if the
 files in `_data/` are missing.
 
 - **The code** (`test_calc_basis_*.py`, `test_pipeline.py`): made-up contracts and bonds with
   known answers, from the raw files to the published ones.
 - **The checks for bad data** (`test_bad_data.py`): made-up prices with known answers for each check, and the
   days in the data that we looked at one by one, both the ones that go and the ones that stay.
+- **The basket and the choice of the bond** (`test_deliverable_bonds.py`, `test_bond_choice.py`): bonds next to each limit
+  of the rules, wrong CRSP prices that must not win, Bloomberg's bonds and factors, and the prices in the delivery month.
 - **The input** (`test_inputs.py`): the right contract in each file, the calendar, the
   deliverable maturities, conversion factors by the exchange's formula, bond prices against
   CRSP, the implied repo against the net basis, and OIS against the policy rate.
@@ -422,8 +504,8 @@ contract mapping was aligned to the US/WN convention used in the paper and
 in this repo's data files (their repo had the two labels swapped); the OIS
 interpolation accepts whichever curve points are available (they used the
 2M–9M grid); and the data layer was unified with the per-tenor Bloomberg
-files used by the old method. The bond price source, the delivery calendar,
-the coupon dates, and the smoothing were changed later (see the
+files used by the old method. The bond price source, the choice of the bond, the
+delivery calendar, the coupon dates, and the smoothing were changed later (see the
 [changelog](../CHANGELOG.md)). As with their original
 repo, this implementation is research code and its correctness is not guaranteed.
 
@@ -432,48 +514,39 @@ the ftsfr monorepo.
 
 ## References
 
-- **Siriwardane, Emil, Adi Sunderam, and Jonathan Wallen** — "Segmented
-  Arbitrage" ([NBER WP 30561](https://www.nber.org/papers/w30561), 29
-  spreads; HBS WP 24-030, October 2023, and the *Journal of Finance*, 2025,
-  32 spreads). Pages and Table 1 are cited from HBS WP 24-030. The Treasury
-  spot-futures spread construction replicated here is from its Internet
-  Appendix, section A.1.4:
-  implied repo on the first-deferred contract minus maturity-matched OIS,
-  for the 2Y/5Y/10Y/20Y/30Y contracts.
-- **Fleckenstein, Matthias, and Francis A. Longstaff (2020)** — "Renting
-  Balance Sheet Space: Intermediary Balance Sheet Rental Costs and the
-  Valuation of Derivatives," *Review of Financial Studies* 33(11),
-  5051–5091 ([article](https://academic.oup.com/rfs/article-abstract/33/11/5051/5807620);
-  [NBER WP 24224](https://www.nber.org/papers/w24224)). Documents the
-  futures-cash funding basis and links it to intermediary balance-sheet
-  costs; abstracts from the timing option (p. 5061, fn. 11).
-- **Barth, Daniel, and R. Jay Kahn (2021)** — "Hedge Funds and the Treasury
-  Cash-Futures Disconnect,"
-  [OFR Working Paper 21-01](https://www.financialresearch.gov/working-papers/files/OFRwp-21-01-hedge-funds-and-the-treasury-cash-futures-disconnect.pdf).
+- **Siriwardane, Emil, Adi Sunderam, and Jonathan Wallen** — "Segmented Arbitrage" ([NBER WP
+  30561](https://www.nber.org/papers/w30561), 29 spreads; HBS WP 24-030, October 2023, and the *Journal of
+  Finance*, 2025, 32 spreads). Pages and Table 1 are cited from HBS WP 24-030. The Treasury spot-futures spread
+  construction replicated here is from its Internet Appendix, section A.1.4: implied repo on the first-deferred
+  contract minus maturity-matched OIS, for the 2Y/5Y/10Y/20Y/30Y contracts.
+- **Fleckenstein, Matthias, and Francis A. Longstaff (2020)** — "Renting Balance Sheet Space: Intermediary
+  Balance Sheet Rental Costs and the Valuation of Derivatives," *Review of Financial Studies* 33(11), 5051–5091
+  ([article](https://academic.oup.com/rfs/article-abstract/33/11/5051/5807620); [NBER WP
+  24224](https://www.nber.org/papers/w24224)). Documents the futures-cash funding basis and links it to
+  intermediary balance-sheet costs; abstracts from the timing option (p. 5061, fn. 11).
+- **Barth, Daniel, and R. Jay Kahn (2021)** — "Hedge Funds and the Treasury Cash-Futures Disconnect," [OFR
+  Working Paper
+  21-01](https://www.financialresearch.gov/working-papers/files/OFRwp-21-01-hedge-funds-and-the-treasury-cash-futures-disconnect.pdf).
   Documents the rise of the hedge-fund basis trade and its repo funding.
-- **Glicoes, Jonathan, Benjamin Iorio, Phillip Monin, and Lubomir Petrasek
-  (2024)** — ["Quantifying Treasury Cash-Futures Basis
+- **Glicoes, Jonathan, Benjamin Iorio, Phillip Monin, and Lubomir Petrasek (2024)** — ["Quantifying Treasury
+  Cash-Futures Basis
   Trades"](https://www.federalreserve.gov/econres/notes/feds-notes/quantifying-treasury-cash-futures-basis-trades-20240308.html),
-  FEDS Notes. Chooses first or last delivery date by comparing the marginal
-  financing cost with the carry.
-- **Schrimpf, Andreas, Hyun Song Shin, and Vladyslav Sushko (2020)** —
-  ["Leverage and margin spirals in fixed income markets during the Covid-19
-  crisis"](https://www.bis.org/publ/bisbull02.pdf), BIS Bulletin No. 2.
-  The March 2020 basis-trade unwind.
-- **Burghardt, Galen, and Terry Belton** — *The Treasury Bond Basis*
-  (McGraw-Hill). The standard reference for basis mechanics, carry, implied
-  repo, and the short's delivery options. (Choudhry's
-  [*The Futures Bond Basis*](http://www.yieldcurve.com/mktresearch/files/futuresbondbasis_part1.pdf)
-  reproduces the key formulas, including the intervening-coupon IRR used
-  here.)
+  FEDS Notes. Chooses first or last delivery date by comparing the marginal financing cost with the carry.
+- **Schrimpf, Andreas, Hyun Song Shin, and Vladyslav Sushko (2020)** — ["Leverage and margin spirals in fixed
+  income markets during the Covid-19 crisis"](https://www.bis.org/publ/bisbull02.pdf), BIS Bulletin No. 2. The
+  March 2020 basis-trade unwind.
+- **Burghardt, Galen, and Terry Belton** — *The Treasury Bond Basis* (McGraw-Hill). The standard reference for
+  basis mechanics, carry, implied repo, and the short's delivery options. (Choudhry's [*The Futures Bond
+  Basis*](http://www.yieldcurve.com/mktresearch/files/futuresbondbasis_part1.pdf) reproduces the key formulas,
+  including the intervening-coupon IRR used here.)
 - **CME Group** — [The Treasury futures delivery
   process](https://www.cmegroup.com/education/courses/introduction-to-treasuries/learn-about-the-treasuries-delivery-process)
-  and [The Treasury Futures Delivery Process (PDF)](https://www.cmegroup.com/trading/interest-rates/files/us-treasury-futures-delivery-process.pdf).
-  Deliveries can occur on any business day of the contract month. The last
-  delivery day is the last business day of the month for TY/US/WN and the
-  *third business day of the following month* for TU/FV. This pipeline uses
-  these days, with one inference from the data: Bloomberg's implied repo
-  uses the later day for FV only from the June 2006 contract on.
+  and [The Treasury Futures Delivery Process
+  (PDF)](https://www.cmegroup.com/trading/interest-rates/files/us-treasury-futures-delivery-process.pdf).
+  Deliveries can occur on any business day of the contract month. The last delivery day is the last business day
+  of the month for TY/US/WN and the *third business day of the following month* for TU/FV. This pipeline uses
+  these days, with one inference from the data: Bloomberg's implied repo uses the later day for FV only from the
+  June 2006 contract on.
 
   Three calendar rules are inferred from Bloomberg's implied repo, not taken
   from an official calendar: Good Friday is not a settlement day; a Good

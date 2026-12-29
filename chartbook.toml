@@ -1,6 +1,6 @@
 [project]
 name = "Treasury Cash-Futures Basis"
-description = "Treasury cash-futures (spot-futures) basis: the implied repo rate from delivering the cheapest-to-deliver bond into Treasury futures, minus a maturity-matched OIS rate. Computed two ways: with Bloomberg's fixed-delivery-date implied repo, and with a delivery-timing-adjusted implied repo that lets the short deliver optimally within the delivery window (following Lord and Zhalilo)."
+description = "Treasury cash-futures (spot-futures) basis: the implied repo rate from delivering the cheapest-to-deliver bond into Treasury futures, minus a maturity-matched OIS rate. Computed two ways: with Bloomberg's implied repo for a fixed bond and delivery date, and with an implied repo that lets the short choose the best bond and delivery date (building on Lord and Zhalilo)."
 contributors = [
     "Jeremy Bejarano",
     "George Lord",
@@ -58,14 +58,14 @@ access_types = [
 ]
 license = "Bloomberg; CRSP"
 restrictions = "No"
-pull_method = "Futures, CTD gross basis, and OIS pulled from Bloomberg via xbbg; CTD coupon rates and maturities pulled from CRSP via WRDS"
+pull_method = "Futures, CTD gross basis, and OIS pulled from Bloomberg via xbbg; prices and terms of all notes and bonds pulled from CRSP via WRDS"
 path = "./_data/ftsfr_treasury_sf_basis.parquet"
 date_col = "ds"
 docs = """
 ## Treasury Cash-Futures Basis (Delivery-Adjusted)
 
-Daily Treasury cash-futures basis in basis points, computed with a
-delivery-timing-adjusted implied repo rate. Implementation follows
+Daily Treasury cash-futures basis in basis points, computed with the implied repo
+rate of the best bond and delivery date for the short. The choice of the date follows
 George Lord and Max Zhalilo
 ([maxz073/p10_Siriwardane_et_al_2026](https://github.com/maxz073/p10_Siriwardane_et_al_2026)),
 which replicates the Treasury spot-futures appendix of Siriwardane,
@@ -81,14 +81,14 @@ Sunderam, and Wallen (2023), \"Segmented Arbitrage.\"
 
 ### The trade
 
-Buy the cheapest-to-deliver (CTD) Treasury, finance it in repo, and sell the
+Buy the Treasury that is cheapest to deliver, finance it in repo, and sell the
 futures contract. At delivery the short receives the invoice price
 $F \\cdot CF + A_e$. The break-even financing rate of this cash-and-carry
 position is the implied repo rate (IRR).
 
 ### Implied repo rate
 
-For trade date $t$ (settlement $t_s = t + 1$ business day) and candidate
+For trade date $t$ (settlement $t_s = t + 1$ business day), a bond, and candidate
 delivery date $T_d$:
 
 $$
@@ -101,8 +101,8 @@ where
 | Symbol | Meaning |
 |--------|---------|
 | $F$ | Futures price at the time of the bond price (first-deferred generic contract): `PX_LAST`, and `FUT_PX` before August 25, 2008 |
-| $CF$ | Conversion factor of the CTD bond (`FUT_CNVS_FACTOR`) |
-| $P$ | CTD clean price, Bloomberg: `PX_LAST` $\\cdot CF$ + `FUT_CTD_GROSS_BASIS`/32 |
+| $CF$ | Conversion factor of the bond, by the formula of the exchange (equal to `FUT_CNVS_FACTOR`) |
+| $P$ | Clean price. For the bond that Bloomberg names: `PX_LAST` $\\cdot CF$ + `FUT_CTD_GROSS_BASIS`/32. For the others: CRSP mid, moved in yield by the gap between Bloomberg and CRSP for that bond |
 | $A_b$ | Accrued interest at settlement $t_s$ |
 | $A_e$ | Accrued interest at delivery $T_d$ |
 | $I_c$ | Intervening coupon ($c/2$ if a coupon date falls in the holding period, else 0) |
@@ -114,27 +114,33 @@ $A = \\frac{c}{2} \\cdot \\frac{\\text{days since last coupon}}{\\text{days in c
 with the semiannual coupon schedule stepped backward from the maturity date
 (month-end maturities pay on month-ends).
 
-### Delivery-timing optimization
+### Choice of the bond and the delivery date
 
-The futures short owns the delivery timing option. The implied repo is
-maximized over candidate delivery dates within the delivery window:
+The futures short chooses the bond and the date. The implied repo is
+maximized over all bonds $b$ that can be delivered and over candidate delivery
+dates within the delivery window:
 
 $$
-\\text{IRR}^* = \\max_{T_d \\in \\mathcal{D}} \\text{IRR}(T_d), \\quad
+\\text{IRR}^* = \\max_{b,\\ T_d \\in \\mathcal{D}} \\text{IRR}(b, T_d), \\quad
 \\mathcal{D} = \\{T_{first},\\ T_{last}\\} \\cup
 \\{T_{cpn},\\ T_{cpn}^{ex}\\} \\cap [T_{first}, T_{last}]
 $$
 
 where $T_{first}$/$T_{last}$ are the first and last delivery days and $T_{cpn}$/$T_{cpn}^{ex}$ are
-the CTD coupon date and its ex-coupon date. $T_{first}$ is the first business
+the bond's coupon date and its ex-coupon date. $T_{first}$ is the first business
 day of the contract month. $T_{last}$ is the last business day of the month
 for TY, US, and WN, and the third business day of the next month for TU and
 FV (for FV from the June 2006 contract on, as in Bloomberg's field).
 Intuition: with positive carry (coupon income > financing cost) the short
-delivers late; with negative carry the short delivers early. Bloomberg's
-field assumes $T_{last}$ and understates the IRR whenever that is not optimal.
-With $T_d = T_{last}$, the formula reproduces `FUT_IMPLIED_REPO_RT` (median
-error 0.0003 bps).
+delivers late; with negative carry the short delivers early, and then often
+another bond is the cheapest. Bloomberg's fields assume $T_{last}$ and understate
+the IRR whenever that is not optimal. With Bloomberg's bond and $T_d = T_{last}$, the
+formula reproduces `FUT_IMPLIED_REPO_RT` (median error 0.0003 bps).
+
+`bond_and_delivery_day.parquet` lists the chosen bond and date for each day, next to
+Bloomberg's bond. The two differ on more than 9 of 10 days in the 2Y from 2023 on, and on 4
+to 9% of the days otherwise. In the delivery month the futures price meets the price of our
+bond and not of Bloomberg's (see the replication notes).
 
 ### Financing benchmark and basis
 
@@ -150,16 +156,17 @@ $$
 
 - **Only days with bad input data are left out**, never a day because its value is
   large. The authors' outlier rule is not used here; it is used in
-  `ftsfr_treasury_sf_basis_bbg`. Four checks (days left out in the whole sample):
+  `ftsfr_treasury_sf_basis_bbg`. Three checks (days left out in the whole sample):
   1. Placeholder price after a roll (784 days, 418 of them in the 30Y): the
      distance to the front contract has not moved since the roll, and there was no
      trade (no `FUT_PX`) or the distance is zero.
   2. First price after a roll that the next one corrects by more than 40 bps of
      implied repo (14 days). Known only on the day of the correction.
   3. Before August 25, 2008: `FUT_PX` does not move with the front contract, by
-     more than 40 bps (74 days). The last trade was at another time.
-  4. Bloomberg changes to a bond that is not the cheapest to deliver, by more than
-     40 bps (2 days).
+     more than 40 bps (76 days). The last trade was at another time.
+- **A bond with a doubtful CRSP price is not used on that day**: one whose yield moves suddenly
+  against Bloomberg's bond, by more than 40 bps of implied repo compared with the five days before.
+  The day stays, with the best of the other bonds.
 - Each value uses only that day's data; there is no smoothing. Apart from check 2,
   whether a day is kept is known on that day.
 - The 10Y is 100-270 bps below zero for some days after most rolls of 2022-2023.
@@ -195,8 +202,10 @@ consistent with the deliverable baskets.
   before a Saturday New Year's Day is open. Bloomberg's December 2004 contract
   does not follow the last rule, which leaves an error above 0.5 bps on 64 days
   in the 5Y, 10Y, and 20Y.
-- The CTD bond is taken from Bloomberg's `FUT_CTD_CUSIP`; the quality
-  (CTD-switch) option and end-of-month/wildcard options are not valued.
+- The bond is the best one at today's prices. The value of changing it later
+  and the end-of-month/wildcard options are not included.
+- The price differences between bonds come from CRSP. On single days an error below
+  the limit of the check can make the basis too high (seldom more than 15 bps).
 - The coupon schedule is derived from the maturity date assuming semiannual
   ACT/ACT coupons (CRSP does not provide the schedule directly). Coupons are
   dated on the nominal day, also when it falls on a weekend.
@@ -206,8 +215,8 @@ consistent with the deliverable baskets.
 - Bloomberg: first-deferred Treasury futures (TU2, FV2, TY2, US2, WN2) -
   `PX_LAST`, `FUT_PX`, `PX_VOLUME`, `FUT_CTD_CUSIP`, `FUT_CNVS_FACTOR`,
   `FUT_CTD_GROSS_BASIS`, `CURRENT_CONTRACT_MONTH_YR`; USD OIS (USSO* tickers)
-- CRSP/WRDS: `crspm.tfz_dly` joined to `crspm.tfz_iss` for the CTD bonds'
-  coupon rates and maturity dates
+- CRSP/WRDS: `crspm.tfz_dly` joined to `crspm.tfz_iss` for prices, coupon rates,
+  issue and maturity dates, and amounts outstanding of all notes and bonds
 """
 
 [dataframes.ftsfr_treasury_sf_basis_bbg]
@@ -319,6 +328,66 @@ Bloomberg first-deferred Treasury futures (`FUT_IMPLIED_REPO_RT`,
 (USSO1Z, USSOA, USSOC, USSOF, USSO1)
 """
 
+[dataframes.treasury_sf_basis_crsp]
+name = "treasury_sf_basis_crsp"
+description = "Daily Treasury cash-futures basis from futures prices and CRSP bond prices only, to compare, from December 2001"
+sources = [
+    "Bloomberg Treasury futures",
+    "Bloomberg USD OIS",
+    "CRSP Daily Treasury (WRDS)",
+]
+providers = [
+    "Bloomberg",
+    "CRSP/WRDS",
+]
+contact_required = [
+    "no",
+    "no",
+]
+pre_approved = [
+    "No",
+    "No",
+]
+provider_links = [
+    "https://bloomberg.com",
+    "https://wrds-www.wharton.upenn.edu",
+]
+tags = [
+    "Treasury futures",
+    "implied repo",
+    "basis trade",
+    "fixed income",
+]
+access_types = [
+    "Bloomberg Terminal",
+    "WRDS subscription",
+]
+license = "Bloomberg; CRSP"
+restrictions = "No"
+pull_method = "Futures prices and OIS pulled from Bloomberg via xbbg; prices and terms of all notes and bonds pulled from CRSP via WRDS"
+path = "./_data/treasury_sf_basis_crsp.parquet"
+date_col = "ds"
+docs = """
+## Treasury Cash-Futures Basis (CRSP Bond Prices)
+
+A second route to `ftsfr_treasury_sf_basis`, to compare: the same method (best bond and best
+delivery date for the short), without any bond field of Bloomberg. The basket and the conversion
+factors follow from the rules of the exchange, and the bond prices are CRSP mid prices.
+
+| Column | Description |
+|--------|-------------|
+| unique_id | Tenor identifier (Treasury_SF_2Y, ..., Treasury_SF_30Y) |
+| ds | Date |
+| y | Basis spread in basis points |
+
+- **It starts on December 4, 2001**, with the OIS curve. The main series starts in March 2004.
+- **It is noisy from August 25, 2008 on.** CRSP and Bloomberg's futures price are of different
+  times of the day. The median distance from the main series is 4, 8, 12, 23, and 32 bps
+  (2Y to 30Y), and before that day 2 to 3 bps. Use it for averages, not for single days.
+- CRSP prices are not checked, so a single wrong price can give a value that is too high.
+- The days on which the main method finds a wrong futures price are left out.
+"""
+
 [charts.treasury_sf_basis]
 name = "Treasury Cash-Futures Basis (Delivery-Adjusted)"
 description = "Basis by tenor using the delivery-timing-adjusted implied repo (corrected method)"
@@ -335,7 +404,7 @@ docs = """
 ## Treasury Cash-Futures Basis (Delivery-Adjusted)
 
 Time series of the Treasury cash-futures basis by tenor (2Y, 5Y, 10Y, 20Y, 30Y),
-computed as the delivery-timing-adjusted implied repo rate minus the OIS rate
+computed as the implied repo rate of the best bond and delivery date minus the OIS rate
 interpolated to the holding period, in basis points.
 
 ### Interpretation
@@ -350,8 +419,8 @@ interpolated to the holding period, in basis points.
   trade.
 
 The delivery-adjusted implied repo maximizes the cash-and-carry return over
-candidate delivery dates within the delivery window, reflecting the timing
-option owned by the futures short.
+all bonds that can be delivered and over candidate delivery dates, as the futures
+short would choose them.
 """
 
 [charts.treasury_sf_basis_bbg]
@@ -401,9 +470,10 @@ docs = """
 ## Method Comparison: Delivery-Adjusted vs Bloomberg Implied Repo
 
 Overlay of the two basis constructions, one panel per tenor. The implied repo
-of the delivery-adjusted method is never below its value for last-day
-delivery, which is what Bloomberg reports. The increase averages 6.7, 4.4,
-3.4, 0.7, and 1.0 bps for the 2Y, 5Y, 10Y, 20Y, and 30Y. It averages zero in
+of the delivery-adjusted method is never below that of Bloomberg's bond for last-day
+delivery, which is what Bloomberg reports (except in the 5Y in the first quarter of 2007, when
+that bond could not be delivered). The increase averages 11.7, 4.4,
+3.7, 1.2, and 1.6 bps for the 2Y, 5Y, 10Y, 20Y, and 30Y. It averages less than 1 bp in
 2008-2017 and is largest when carry is negative (2006-2007 and 2022-2024). The
 two published *basis* series can still differ in either direction, by up to
 10 bps downward: early delivery also shortens the OIS horizon, and when the OIS

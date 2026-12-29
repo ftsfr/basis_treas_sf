@@ -27,12 +27,13 @@
 # This pipeline computes the basis two ways:
 #
 # 1. **Delivery-adjusted (corrected) method** — computes the IRR from
-#    Bloomberg's futures and CTD bond prices, *choosing the delivery date
-#    optimally* within the delivery window, the way the short who owns the
-#    timing option would. Implemented following George Lord and Max Zhalilo
+#    futures and bond prices and *chooses the bond and the delivery date
+#    together*, the way the short who owns these options would. The choice of
+#    the date follows George Lord and Max Zhalilo
 #    (https://github.com/maxz073/p10_Siriwardane_et_al_2026).
 # 2. **Bloomberg method** — uses Bloomberg's `FUT_IMPLIED_REPO_RT`, which
-#    assumes delivery on the last delivery day. When carry is negative
+#    assumes delivery on the last delivery day of the bond that is cheapest
+#    for that day. When carry is negative
 #    (financing cost exceeds coupon income), the short can prefer to deliver
 #    *early*, and the fixed-date assumption understates the implied repo.
 #
@@ -89,8 +90,8 @@ stats.round(2)
 # Bloomberg-method basis. Before August 25, 2008 it is mostly noise in the
 # Bloomberg method, which combines prices of two times of the day (see
 # "Where we deviate, and why" in docs_src/replication_notes.md). After that,
-# the adjusted IRR is a maximum over delivery dates and cannot be below its
-# last-day value, and the difference is large only when early delivery is
+# the adjusted IRR is a maximum over bonds and delivery dates and cannot be below
+# Bloomberg's, and the difference is large only when early delivery is
 # optimal (2022-2024). The two published
 # *basis* series can still differ in either direction, by up to 10 bps
 # downward: early delivery also shortens the OIS horizon, and when the OIS

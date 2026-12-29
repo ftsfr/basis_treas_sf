@@ -3,8 +3,8 @@ Create FTSFR standardized datasets for the Treasury cash-futures basis.
 
 Outputs (long format: unique_id, ds, y):
 - ``ftsfr_treasury_sf_basis.parquet``: delivery-adjusted basis (corrected
-  method; implied repo with optimal delivery timing minus OIS at the holding
-  period), without the days with bad data
+  method; implied repo with the best bond and delivery day minus OIS at the
+  holding period), without the days with bad data
 - ``ftsfr_treasury_sf_basis_bbg.parquet``: Bloomberg-method basis
   (FUT_IMPLIED_REPO_RT minus OIS interpolated to contract maturity), cleaned
   as the authors do

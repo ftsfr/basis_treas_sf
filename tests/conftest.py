@@ -45,11 +45,20 @@ def raw(data):
 
 @pytest.fixture(scope="session")
 def bonds(data):
-    """Daily CRSP prices, coupon and maturity of the bonds that were cheapest to deliver."""
+    """Daily CRSP prices, coupon and maturity of all notes and bonds."""
     columns = ["tcusip", "caldt", "tmatdt", "coupon_rate", "clean_price"]
-    df = pd.read_parquet(data("crsp_treasury_ctd.parquet"), columns=columns)
+    df = pd.read_parquet(data("crsp_treasury_notes_bonds.parquet"), columns=columns)
     df = df.astype({"coupon_rate": float, "clean_price": float})
     return df.drop_duplicates(["tcusip", "caldt"])
+
+
+@pytest.fixture(scope="session")
+def real_bonds(data):
+    """The same bonds as the code uses them: terms, CRSP price, yield."""
+    from calc_basis_delivery_adjusted import load_bonds_with_yields
+
+    data("crsp_treasury_notes_bonds.parquet")
+    return load_bonds_with_yields(DATA_DIR)
 
 
 @pytest.fixture(scope="session")
@@ -66,6 +75,13 @@ def ois(data):
 def left_out(data):
     """The days that are not in the delivery-adjusted file: Date, tenor, reason, basis."""
     return pd.read_parquet(data("basis_days_left_out.parquet"))
+
+
+@pytest.fixture(scope="session")
+def choice(data):
+    """The bond and delivery day of the delivery-adjusted series, by tenor and Date."""
+    df = pd.read_parquet(data("bond_and_delivery_day.parquet"))
+    return df.set_index(["tenor", "Date"])
 
 
 @pytest.fixture(scope="session")

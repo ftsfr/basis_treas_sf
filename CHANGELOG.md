@@ -2,11 +2,40 @@
 
 ## December 29, 2026
 
+**The bond is chosen together with the delivery date** (delivery-adjusted series only; the Bloomberg series does
+not change). Bloomberg names the cheapest bond for delivery on the last day. For early delivery another bond can
+be cheaper, mostly in the 2Y since 2023. The series now takes the best pair of bond and date from all bonds that
+can be delivered. In the delivery month the futures price meets the price of our bond, within 0.04 points in
+nine contracts of 2023 to 2025; Bloomberg's bond is 0.10 to 0.21 points dearer. See "The bond and the delivery
+day" in the replication notes.
+
+| | 2Y | 5Y | 10Y | 20Y | 30Y |
+|---|---|---|---|---|---|
+| Median basis (bps), 2023, before | -43.2 | 8.5 | 9.0 | -64.1 | -105.4 |
+| Median basis (bps), 2023, now | 4.6 | 9.2 | 9.1 | -58.4 | -105.4 |
+| Median basis (bps), 2024, before | -31.5 | 13.0 | 11.5 | -33.9 | -48.9 |
+| Median basis (bps), 2024, now | 9.9 | 13.0 | 11.7 | -31.1 | -45.7 |
+| Mean absolute basis (bps), whole sample, before | 31.2 | 24.4 | 36.2 | 28.4 | 29.8 |
+| Mean absolute basis (bps), whole sample, now | 28.1 | 24.1 | 36.2 | 28.0 | 29.7 |
+| Mean absolute basis (bps), January 2010 to February 2020, before | 13.8 | 12.5 | 18.8 | 16.7 | 11.8 |
+| Mean absolute basis (bps), January 2010 to February 2020, now | 13.9 | 12.5 | 18.8 | 16.6 | 11.9 |
+| Days that change by more than 5 bps, whole sample | 13% | 3% | 2% | 3% | 4% |
+
+- The 5Y falls by up to 92 bps in the first quarter of 2007. Bloomberg named a note that could not be delivered.
+- 5Y on February 28, 2008 and 30Y on May 10, 2019 are back, with the right bond. Two days of the 20Y are now out
+  (May 14, 2004 and January 16, 2008). The file still has 23,756 rows.
+- The CRSP pull now takes all notes and bonds: `crsp_treasury_notes_bonds.parquet` replaces
+  `crsp_treasury_ctd.parquet`. **This pull has not been run yet.** The data here come from an earlier pull of
+  the same CRSP tables; for the bonds that were in the old file, all prices are equal.
+- New files: `bond_and_delivery_day.parquet` (the bond and date of each day) and
+  `treasury_sf_basis_crsp.parquet` (the basis without Bloomberg's bond fields, from December 2001, to compare).
+
 **Bad data instead of outliers** (delivery-adjusted series only; the Bloomberg series does not change).
 The authors' outlier rule is gone from the main series. It dropped real days, such as 15 days of the 10Y in 2022-2023,
-and missed wrong prices. Four checks of the input data take its place: placeholder prices after a roll,
-first prices that the next one corrects, `FUT_PX` of another time of the day (before August 25, 2008),
-and a bond that is not the cheapest to deliver. Of the 48 days that the old rule dropped, 29 are still out and 19 are back.
+and missed wrong prices. Checks of the input data take its place: placeholder prices after a roll,
+first prices that the next one corrects, and `FUT_PX` of another time of the day (before August 25, 2008).
+Of the 48 days that the old rule dropped, 27 are still out and 21 are back, 4 of them with another bond (see
+the change above). In this table 2 of these 4 days are still out.
 The reasons for each are in the replication notes ("Bad data in the main series").
 
 | | 2Y | 5Y | 10Y | 20Y | 30Y |
@@ -48,7 +77,8 @@ prices, is now 0.92, 0.95, 0.97, 0.89, and 1.00 over the whole sample.
 
 ## December 2026
 
-An earlier version of this repository computed "Treasury yield minus SOFR OIS swap rate," which is a yield spread, not the cash-futures basis. That implementation has been removed.
+An earlier version of this repository computed "Treasury yield minus SOFR OIS swap rate," which is a yield
+spread, not the cash-futures basis. That implementation has been removed.
 
 Files built before December 2026 differ as follows.
 

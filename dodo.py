@@ -4,11 +4,12 @@ Doit build file for the Treasury cash-futures basis pipeline.
 Pipeline stages:
 1. pull_bbg: Bloomberg futures + OIS data (requires a Bloomberg Terminal;
    skipped when unavailable, in which case cached files in _data are used)
-2. pull_crsp: CRSP daily Treasury data for CTD bonds (requires WRDS)
+2. pull_crsp: CRSP daily prices of all Treasury notes and bonds (requires WRDS)
 3. format_bbg: combine per-tenor futures files; build last-day mapping
 4. calc_bbg: basis using Bloomberg's implied repo (old method)
-5. calc_adj: basis using delivery-timing-adjusted implied repo (corrected
-   method, following Lord and Zhalilo)
+5. calc_adj: basis with the best bond and delivery date for the short (corrected
+   method, building on Lord and Zhalilo)
+   calc_crsp: the same without Bloomberg's bond fields, to compare
 6. format_ftsfr: FTSFR standardized long-format datasets (both methods)
 7. compare_to_papers: our numbers next to Table 1 of Siriwardane et al.
 8. test: checks of the inputs, the code, and the datasets
@@ -123,16 +124,13 @@ def task_pull_bbg():
 
 
 def task_pull_crsp():
-    """Pull CRSP daily Treasury data for CTD bonds from WRDS."""
+    """Pull CRSP daily prices of all Treasury notes and bonds from WRDS."""
     return {
         "actions": ["python src/pull_crsp_treasury.py"],
-        "file_dep": [
-            "src/pull_crsp_treasury.py",
-            *[f for f in FUTURES_FILES if "y_2" in f.name],
-        ],
-        "targets": [DATA_DIR / "crsp_treasury_ctd.parquet"],
+        "file_dep": ["src/pull_crsp_treasury.py"],
+        "targets": [DATA_DIR / "crsp_treasury_notes_bonds.parquet"],
         "verbosity": 2,
-        "task_dep": ["pull_bbg"],
+        "task_dep": ["config"],
     }
 
 
@@ -168,7 +166,7 @@ def task_calc_bbg():
 
 
 def task_calc_adj():
-    """Calculate the basis using delivery-adjusted implied repo (corrected).
+    """Calculate the basis with the best bond and delivery date (corrected).
 
     The intermediate implied-repo file keeps the days with bad data and the
     untraded days; only the basis file is cleaned.
@@ -177,21 +175,43 @@ def task_calc_adj():
         "actions": ["python src/calc_basis_delivery_adjusted.py"],
         "file_dep": [
             "src/calc_basis_delivery_adjusted.py",
+            "src/deliverable_bonds.py",
             "src/format_bbg_basis_treas_sf.py",
             "src/pull_crsp_treasury.py",
-            DATA_DIR / "crsp_treasury_ctd.parquet",
+            DATA_DIR / "crsp_treasury_notes_bonds.parquet",
             DATA_DIR / "ois.parquet",
             *FUTURES_FILES,
         ],
         "targets": [
             DATA_DIR / "basis_treas_sf_adj.parquet",
             DATA_DIR / "basis_days_left_out.parquet",
+            DATA_DIR / "bond_and_delivery_day.parquet",
             DATA_DIR / "implied_repo_delivery_adjusted.parquet",
             DATA_DIR / "holding_period_days.parquet",
             DATA_DIR / "ois_at_holding_period.parquet",
         ],
         "verbosity": 2,
-        "task_dep": ["pull_crsp"],
+        "task_dep": ["pull_bbg", "pull_crsp"],
+    }
+
+
+def task_calc_crsp():
+    """Calculate the basis with CRSP bond prices only, to compare."""
+    return {
+        "actions": ["python src/calc_basis_crsp_prices.py"],
+        "file_dep": [
+            "src/calc_basis_crsp_prices.py",
+            "src/calc_basis_delivery_adjusted.py",
+            "src/deliverable_bonds.py",
+            "src/format_bbg_basis_treas_sf.py",
+            "src/pull_crsp_treasury.py",
+            DATA_DIR / "crsp_treasury_notes_bonds.parquet",
+            DATA_DIR / "ois.parquet",
+            *FUTURES_FILES,
+        ],
+        "targets": [DATA_DIR / "treasury_sf_basis_crsp.parquet"],
+        "verbosity": 2,
+        "task_dep": ["pull_bbg", "pull_crsp"],
     }
 
 
@@ -237,13 +257,15 @@ def task_test():
             *sorted(Path("tests").glob("*.py")),
             *FUTURES_FILES,
             DATA_DIR / "ois.parquet",
-            DATA_DIR / "crsp_treasury_ctd.parquet",
+            DATA_DIR / "crsp_treasury_notes_bonds.parquet",
             DATA_DIR / "basis_days_left_out.parquet",
+            DATA_DIR / "bond_and_delivery_day.parquet",
+            DATA_DIR / "treasury_sf_basis_crsp.parquet",
             DATA_DIR / "ftsfr_treasury_sf_basis.parquet",
             DATA_DIR / "ftsfr_treasury_sf_basis_bbg.parquet",
         ],
         "verbosity": 2,
-        "task_dep": ["compare_to_papers"],
+        "task_dep": ["compare_to_papers", "calc_crsp"],
     }
 
 

@@ -2,14 +2,15 @@
 
 Daily implied repo rate of buying a Treasury and delivering it into a futures contract, minus the OIS rate of the same maturity, for five tenors, from 2004 to May 2025.
 
-**Replication.** The Bloomberg version replicates the Treasury spot-futures series of Siriwardane, Sunderam and Wallen (2025) to within 0.2 basis points on every common day, while our main version uses the best delivery date instead of the last one (see the [replication notes](docs_src/replication_notes.md#methods-summary)).
+**Replication.** The Bloomberg version replicates the Treasury spot-futures series of Siriwardane, Sunderam and Wallen (2025) to within 0.2 basis points on every common day, while our main version uses the best bond and delivery date for the seller of the future (see the [replication notes](docs_src/replication_notes.md#methods-summary)).
 
 ## What you get
 
 | File in `_data/` | Content |
 |---|---|
-| `ftsfr_treasury_sf_basis.parquet` | Our basis: the implied repo rate is computed with the best delivery date |
+| `ftsfr_treasury_sf_basis.parquet` | Our basis: the implied repo rate is computed with the best bond and delivery date |
 | `ftsfr_treasury_sf_basis_bbg.parquet` | The same with Bloomberg's implied repo rate, which assumes delivery on the last day |
+| `treasury_sf_basis_crsp.parquet` | To compare: our basis with CRSP bond prices only. It starts in December 2001 and is noisy |
 
 Columns: `unique_id` (`Treasury_SF_2Y`, `5Y`, `10Y`, `20Y`, `30Y`), `ds` (date) and `y` (basis points).
 
@@ -51,19 +52,19 @@ has revised its data.
 - **Positive means that futures are rich:** buying the bond and selling the future earns more than OIS.
 - **20Y is the classic bond contract (US)** and 30Y the Ultra Bond contract (WN).
 - **Some days without trading are still included.** Siriwardane, Sunderam and Wallen drop the days on which the contract did not trade. The Bloomberg files behind our data lack the volume field, so this filter is not applied. Our main version leaves out the placeholder prices that Bloomberg shows after a contract roll. It matters most for the 30Y.
-- **Large values stay if the data behind them are good.** Our main version leaves out only days with a wrong price or a wrong bond. The Bloomberg version uses the authors' outlier rule, which looks 45 days ahead.
+- **Large values stay if the data behind them are good.** Our main version leaves out only days with a wrong price. The Bloomberg version uses the authors' outlier rule, which looks 45 days ahead.
 - **Take care with March 2020.** The sign of the 20Y and 30Y basis in that month depends on the source of the bond price.
 
 ## Method
 
-The basis is `implied repo rate - OIS`, for the second-nearest quarterly contract (TU, FV, TY, US, WN) and its cheapest-to-deliver bond. The person who is short the future chooses the delivery date, so we take the date with the highest implied repo rate. Bloomberg fixes the last delivery day, which understates the rate when early delivery is better, as in 2022-2024.
+The basis is `implied repo rate - OIS`, for the second-nearest quarterly contract (TU, FV, TY, US, WN) and its cheapest-to-deliver bond. The person who is short the future chooses the bond and the delivery date, so we take the pair with the highest implied repo rate. Bloomberg takes the last delivery day and the best bond for that day, which understates the rate when early delivery is better, as in 2022-2024.
 
 The notes explain the trade, the formulas, the checks for bad data, and each difference from the paper.
 
 ## Data sources
 
 - **Bloomberg:** futures prices, cheapest-to-deliver bonds, conversion factors, gross basis, implied repo and OIS rates
-- **CRSP Daily Treasury (WRDS):** coupons and maturity dates
+- **CRSP Daily Treasury (WRDS):** prices and terms of all notes and bonds
 
 ## References
 

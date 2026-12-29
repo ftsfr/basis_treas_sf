@@ -1,21 +1,21 @@
 """
-Treasury cash-futures basis with delivery-timing adjustment (the "corrected"
-method).
+Treasury cash-futures basis with the short's choice of bond and delivery day (the
+"corrected" method).
 
 This module computes the implied repo rate (IRR) of the cash-and-carry trade
-directly from futures and cheapest-to-deliver (CTD) bond inputs, choosing the
-delivery date *optimally* within the delivery month, and then subtracts the
-USD OIS rate interpolated to the realized holding period:
+directly from futures and bond prices and then subtracts the USD OIS rate
+interpolated to the realized holding period:
 
     Treasury_SF_{tenor} = IRR - OIS(holding period)   [bps]
 
-Why this matters: the short futures position owns the timing option -- it
-chooses *when* in the delivery month to deliver. When carry is positive
-(coupon income > financing cost), delivering on the last delivery day is
-optimal; when carry is negative, delivering on the first delivery day can be
-better. Bloomberg's FUT_IMPLIED_REPO_RT (used in ``calc_basis_bloomberg.py``)
-fixes delivery on the last delivery day, which understates the implied repo
-whenever that date is not the optimal one.
+Why this matters: the short futures position chooses *which* bond of the basket it
+delivers and *when* in the delivery month. When carry is positive (coupon income >
+financing cost), delivering on the last delivery day is optimal; when carry is
+negative, delivering early can be better. Both choices go together: a bond with a low
+coupon can be the cheapest for early delivery and not for late delivery. Bloomberg's
+FUT_IMPLIED_REPO_RT (used in ``calc_basis_bloomberg.py``) fixes delivery on the last
+delivery day, and its FUT_CTD_CUSIP is the cheapest bond for that day only. So we
+maximize the IRR over all bonds that can be delivered and over the delivery days.
 
 The IRR for a candidate delivery date :math:`T_d` is
 
@@ -35,7 +35,9 @@ implied repo. P is therefore Bloomberg's own CTD price, recovered from its
 gross basis, P = F * CF + FUT_CTD_GROSS_BASIS / 32. With this price and
 delivery on the last delivery day the formula reproduces
 FUT_IMPLIED_REPO_RT (``implied_repo_on_last_delivery_day`` and its test).
-CRSP supplies only the coupon rate and the maturity date.
+Bloomberg gives this price for one bond. The other bonds get their CRSP price, moved
+in yield by the gap between Bloomberg's and CRSP's price of that one bond: CRSP only
+says how much cheaper or dearer the others are (``price_gap``, ``bond_candidates``).
 
 Before August 25, 2008 that bond price goes with another futures price,
 FUT_PX, and not with the later PX_LAST. F is FUT_PX on those days
@@ -54,13 +56,14 @@ Inputs (from DATA_DIR):
 - ``treasury_{tenor}y_2.parquet``: first-deferred futures contract data
   (price, volume, CTD CUSIP, conversion factor, gross basis, contract month)
 - ``treasury_{tenor}y_1.parquet``: prices of the front contract, for the checks
-- ``crsp_treasury_ctd.parquet``: coupon rate and maturity of the CTD bonds, and
-  their prices for the checks
+- ``crsp_treasury_notes_bonds.parquet``: terms and prices of all notes and bonds
 - ``ois.parquet``: USD OIS curve
 
 Outputs (saved under DATA_DIR):
 - ``implied_repo_delivery_adjusted.parquet``: IRR by tenor (bps). Like the
-  next two files it still has the days with bad data and the untraded days.
+  next three files it still has the days with bad data and the untraded days.
+- ``bond_and_delivery_day.parquet``: which bond and which day are the best choice,
+  next to the bond that Bloomberg names
 - ``holding_period_days.parquet``: optimal holding period by tenor (days)
 - ``ois_at_holding_period.parquet``: interpolated OIS by tenor (bps)
 - ``basis_treas_sf_adj.parquet``: final basis by tenor (bps, wide format),
@@ -78,13 +81,14 @@ import pandas as pd
 
 from settings import config
 import format_bbg_basis_treas_sf
+from deliverable_bonds import deliverable_bonds, is_deliverable, load_bonds
 from format_bbg_basis_treas_sf import DELIVERY_DAY, SETTLEMENT_DAY
-import pull_crsp_treasury
 
 DATA_DIR = Path(config("DATA_DIR"))
 
 OUTPUT_FILE = "basis_treas_sf_adj.parquet"
 LEFT_OUT_FILE = "basis_days_left_out.parquet"
+CHOICE_FILE = "bond_and_delivery_day.parquet"
 
 # Tenor label -> tenor years used in per-tenor futures file names.
 # Contracts: TU=2Y, FV=5Y, TY=10Y, US=20Y (classic bond), WN=30Y (Ultra
@@ -115,6 +119,9 @@ SAME_TIME_START = pd.Timestamp("2008-08-25")
 # taken as bad data. In every tenor, 99% of the normal daily changes of the price
 # distance between the two contracts are smaller.
 MAX_PRICE_ERROR = 40
+
+# A CRSP price is compared with this many earlier days
+DAYS_OF_COMPARISON = 5
 
 _MONTH_ABBR = {
     "JAN": 1, "FEB": 2, "MAR": 3, "APR": 4, "MAY": 5, "JUN": 6,
@@ -204,6 +211,37 @@ def accrued_interest(
     return coupon_rate / 2 * (on - previous).dt.days / (following - previous).dt.days
 
 
+def add_yields(df: pd.DataFrame, price: str = "crsp_price") -> pd.DataFrame:
+    """Yield to maturity (bps, semiannual) and price value of a basis point (points).
+
+    Newton steps on the standard price formula, for the clean price in column ``price``
+    and settlement one business day after ``Date``.
+    """
+    settlement, maturity = _settlement_date(df["Date"]), df["maturity"]
+    n = _last_coupon_number(maturity, settlement)
+    previous, following = _coupon_date(maturity, n), _coupon_date(maturity, n - 1)
+    days = (following - previous).dt.days
+    wait = ((following - settlement).dt.days / days).to_numpy()
+    coupon, n = df["coupon_rate"].to_numpy() / 2, n.to_numpy()
+    dirty = (
+        df[price] + accrued_interest(df["coupon_rate"], maturity, settlement)
+    ).to_numpy()
+
+    def value(y):
+        discount = 1 / (1 + y / 2)
+        annuity = (1 - discount**n) / (1 - discount)
+        return discount**wait * (coupon * annuity + 100 * discount ** (n - 1))
+
+    def slope(y):
+        return (value(y + 1e-6) - value(y - 1e-6)) / 2e-6
+
+    y = np.full(len(df), 0.03)
+    for _ in range(12):
+        # Never exactly zero, where the annuity formula has no value
+        y = y - np.clip((value(y) - dirty) / slope(y), -0.05, 0.05) + 1e-15
+    return df.assign(yield_bps=y * 10_000, dv01=-slope(y) / 10_000)
+
+
 def _settlement_date(trade_date: pd.Series) -> pd.Series:
     """Trade date plus one business day (T+1)."""
     unique = pd.Series(trade_date.unique())
@@ -266,10 +304,15 @@ def futures_price_at_bond_quote(df: pd.DataFrame) -> pd.Series:
     return df["px_last"].where(~early, pd.to_numeric(df["FUT_PX"], errors="coerce"))
 
 
-def load_futures_inputs(tenor: str, data_dir: Path = DATA_DIR) -> pd.DataFrame:
-    """Load and clean first-deferred futures inputs for one tenor label."""
+def load_futures_inputs(
+    tenor: str, data_dir: Path = DATA_DIR, leg: int = 2
+) -> pd.DataFrame:
+    """Load and clean futures inputs for one tenor label.
+
+    ``leg``: 2 for the first-deferred contract, 1 for the front contract.
+    """
     tenor_years = TENOR_YEARS[tenor]
-    path = data_dir / f"treasury_{tenor_years}y_2.parquet"
+    path = data_dir / f"treasury_{tenor_years}y_{leg}.parquet"
     if not path.exists():
         raise FileNotFoundError(f"Futures input not found: {path}")
     df = pd.read_parquet(path).rename(
@@ -309,31 +352,21 @@ def load_futures_inputs(tenor: str, data_dir: Path = DATA_DIR) -> pd.DataFrame:
     return df[cols]
 
 
-def load_bond_terms(data_dir: Path = DATA_DIR) -> pd.DataFrame:
-    """Coupon rate and maturity date of each CTD bond, from CRSP.
-
-    The coupon dates stored in the CRSP file are not used: they are stepped
-    back from maturity six months at a time and are 1-3 days off for bonds
-    that mature at a month-end. ``_coupon_date`` applies the month-end rule.
-    """
-    df = pull_crsp_treasury.load_CRSP_treasury_for_irr(data_dir=data_dir)
-    df = df[["tcusip", "coupon_rate", "tmatdt"]].drop_duplicates()
-    df = df.rename(columns={"tmatdt": "maturity"})
-    df["tcusip"] = df["tcusip"].astype(str).str.strip().str.strip('"')
-    df["maturity"] = pd.to_datetime(df["maturity"])
-    df["coupon_rate"] = df["coupon_rate"].astype(float)
-    return df
+def bond_terms(bonds: pd.DataFrame) -> pd.DataFrame:
+    """One row per bond: coupon rate, maturity, issue date, and term at issue."""
+    terms = ["cusip", "coupon_rate", "maturity", "issued", "term_at_issue", "reopened"]
+    return bonds[terms].drop_duplicates("cusip")
 
 
 def _merge_bond_terms(futures_df: pd.DataFrame, bonds: pd.DataFrame) -> pd.DataFrame:
-    """Usable futures days joined to the CTD bond's coupon and maturity."""
+    """Usable futures days joined to the terms of the bond that Bloomberg names."""
     raw = futures_df.dropna(
         subset=["clean_price", "futures_price", "fut_ctd_cusip", "fut_dlv_dt_first", "fut_dlv_dt_last"]
     )
     merged = raw.merge(
-        bonds,
+        bond_terms(bonds),
         left_on="fut_ctd_cusip",
-        right_on="tcusip",
+        right_on="cusip",
         how="inner",
         validate="many_to_one",
     )
@@ -365,91 +398,183 @@ def implied_repo_on_last_delivery_day(
     return irr.set_axis(merged["Date"])
 
 
-def calc_implied_repo_for_tenor(
-    futures_df: pd.DataFrame, bonds: pd.DataFrame, tenor: str
+def price_gap(futures_df: pd.DataFrame, bonds: pd.DataFrame) -> pd.Series:
+    """Bloomberg's minus CRSP's price of the bond that Bloomberg names, by Date.
+
+    In basis points of yield (a positive gap is a lower yield). The two sources quote at
+    different times of the day.
+    """
+    df = futures_df.merge(
+        bonds, left_on=["Date", "fut_ctd_cusip"], right_on=["Date", "cusip"]
+    )
+    gap = (df["clean_price"] - df["crsp_price"]) / df["dv01"]
+    return gap.set_axis(df["Date"]).dropna()
+
+
+def sudden_yield_move(
+    df: pd.DataFrame, reference: pd.Series, bonds: pd.DataFrame
+) -> pd.Series:
+    """How far the yield of a bond moved against the ``reference`` bond (bps).
+
+    Against the median of the last five days on which CRSP has both. A wrong price in
+    CRSP, for either bond, shows as a sudden move. Uses no later data.
+    """
+    used = bonds[bonds["cusip"].isin(set(df["cusip"]) | set(reference.dropna()))]
+    table = used.pivot(index="Date", columns="cusip", values="yield_bps")
+    day = table.index.get_indexer(df["Date"])
+    bond = table.columns.get_indexer(df["cusip"])
+    other = table.columns.get_indexer(reference)
+    yields = table.to_numpy()
+
+    def distance(days_ago):
+        known = (day >= days_ago) & (bond >= 0) & (other >= 0)
+        gap = yields[day - days_ago, bond] - yields[day - days_ago, other]
+        return np.where(known, gap, np.nan)
+
+    before = [distance(k) for k in range(1, DAYS_OF_COMPARISON + 1)]
+    return pd.Series(distance(0) - pd.DataFrame(before).median().to_numpy(), df.index)
+
+
+def bond_candidates(
+    futures_df: pd.DataFrame,
+    bonds: pd.DataFrame,
+    tenor: str,
+    other_gap: pd.Series | None = None,
 ) -> pd.DataFrame:
-    """IRR per date for one tenor, maximizing over candidate delivery dates.
+    """Every bond that the short can deliver, with its price: one row per day and bond.
+
+    - The bond that Bloomberg names has Bloomberg's price.
+    - The others have CRSP's price plus the day's ``price_gap``. If CRSP has no price of
+      Bloomberg's bond (5 days), the gap is ``other_gap``, that of the other contracts.
+    - Another bond counts only if its CRSP price can be trusted: against Bloomberg's bond,
+      its yield has made no sudden move worth more than ``MAX_PRICE_ERROR`` bps of implied
+      repo. (Without CRSP price of Bloomberg's bond: against the one named before.) If
+      not, it is no candidate on that day, and the others are.
+    """
+    days = futures_df.dropna(
+        subset=["clean_price", "futures_price", "fut_ctd_cusip", "fut_dlv_dt_first", "fut_dlv_dt_last"]
+    ).sort_values("Date")
+    days = days.assign(
+        delivery_month=days["fut_dlv_dt_first"].dt.to_period("M").dt.to_timestamp(),
+        settlement_date=_settlement_date(days["Date"]),
+    )
+    named = days.merge(bond_terms(bonds), left_on="fut_ctd_cusip", right_on="cusip")
+    named = named[is_deliverable(named, tenor)].assign(factor=lambda d: d["fut_cnvs_factor"])
+
+    gap = price_gap(days, bonds)
+    contract = days["current_contract_month_yr"]
+    days["reference"] = days["fut_ctd_cusip"].where(days["Date"].isin(gap.index))
+    days["reference"] = days["reference"].groupby(contract).ffill()
+    if other_gap is not None:
+        gap = gap.reindex(days["Date"]).fillna(other_gap)
+    others = deliverable_bonds(days.drop(columns="clean_price"), bonds, tenor)
+    others = others[others["cusip"] != others["fut_ctd_cusip"]]
+    move = sudden_yield_move(others, others["reference"], bonds)
+    years = (others["fut_dlv_dt_last"] - others["settlement_date"]).dt.days / 360
+    price_of_move = move.abs() * others["dv01"] / others["crsp_price"] / years * 10_000
+    others["clean_price"] = (
+        others["crsp_price"] + others["Date"].map(gap) * others["dv01"]
+    ).where(price_of_move <= MAX_PRICE_ERROR)
+    both = pd.concat([named, others.dropna(subset=["clean_price"])])
+    return both.sort_values("Date", kind="stable").reset_index(drop=True)
+
+
+def best_choice(candidates: pd.DataFrame, tenor: str) -> pd.DataFrame:
+    """The bond and the delivery day with the highest IRR, one row per Date.
 
     Candidate delivery dates: first delivery day, last delivery day, and (if
     an intervening coupon falls inside the window) the coupon date and its
-    ex-coupon date. The maximum-IRR candidate is the short's optimal choice.
-    Each day uses only that day's prices; the series is not smoothed. Days with
-    bad data and untraded days are still in it; ``calc_arbitrage_spread`` removes them.
+    ex-coupon date. Each day uses only that day's prices; the series is not smoothed.
     """
-    merged = _merge_bond_terms(futures_df, bonds)
-    if merged.empty:
+    if candidates.empty:
         return pd.DataFrame()
-
-    first_dlv = merged["fut_dlv_dt_first"]
-    last_dlv = merged["fut_dlv_dt_last"]
+    df = candidates.assign(fut_cnvs_factor=candidates["factor"])
+    first_dlv, last_dlv = df["fut_dlv_dt_first"], df["fut_dlv_dt_last"]
     # Latest coupon date by the last delivery day; the only one that can fall
     # inside the delivery window
-    maturity = merged["maturity"]
+    maturity = df["maturity"]
     cpn = _coupon_date(maturity, _last_coupon_number(maturity, last_dlv))
     ex_cpn = cpn - pd.offsets.BDay(1)
 
-    # Candidate columns in ascending date order (ties resolve to the
-    # earliest candidate, matching Lord and Zhalilo's sorted iteration)
-    candidates = [
+    # In ascending date order (ties resolve to the earliest day and to Bloomberg's bond)
+    delivery = [
         first_dlv,
         ex_cpn.where(ex_cpn >= first_dlv, first_dlv),
         cpn.where(cpn >= first_dlv, first_dlv),
         last_dlv,
     ]
-    irr_mat = np.column_stack([_irr_at(merged, d).to_numpy() for d in candidates])
-    dlv_mat = np.column_stack([d.to_numpy("datetime64[ns]") for d in candidates])
+    irr = np.column_stack([_irr_at(df, d).to_numpy() for d in delivery])
+    irr = np.where(np.isnan(irr), -np.inf, irr)
+    best = irr.argmax(axis=1)
+    df["implied_repo_bps"] = irr.max(axis=1)
+    df["optimal_delivery_date"] = np.column_stack(
+        [d.to_numpy("datetime64[ns]") for d in delivery]
+    )[np.arange(len(df)), best]
+    df = df[np.isfinite(df["implied_repo_bps"])]
+    df["holding_period_days"] = (
+        df["optimal_delivery_date"] - df["settlement_date"]
+    ).dt.days
+    df["tenor"] = tenor
+    chosen = df.loc[df.groupby("Date")["implied_repo_bps"].idxmax()].set_index("Date")
+    columns = [
+        "tenor", "implied_repo_bps", "optimal_delivery_date", "holding_period_days",
+        "cusip", "factor", "clean_price", "futures_price", "fut_ctd_cusip",
+    ]  # fmt: skip
+    # What the bond that Bloomberg names would give
+    named = df[df["cusip"] == df["fut_ctd_cusip"]].set_index("Date")["implied_repo_bps"]
+    return chosen[columns].assign(implied_repo_of_bloombergs_bond=named)
 
-    any_valid = ~np.all(np.isnan(irr_mat), axis=1)
-    best_irr = np.full(len(merged), np.nan)
-    best_dlv = np.full(len(merged), np.datetime64("NaT"), dtype="datetime64[ns]")
-    if any_valid.any():
-        best_idx = np.nanargmax(irr_mat[any_valid], axis=1)
-        best_irr[any_valid] = irr_mat[any_valid, best_idx]
-        best_dlv[any_valid] = dlv_mat[any_valid, best_idx]
 
-    out = pd.DataFrame(
-        {
-            "Date": merged["Date"],
-            "tenor": tenor,
-            "implied_repo_bps": best_irr,
-            "optimal_delivery_date": best_dlv,
-            "holding_period_days": (
-                pd.Series(best_dlv) - merged["settlement_date"]
-            ).dt.days,
-            "px_last": merged["px_last"],
-            "fut_ctd_cusip": merged["fut_ctd_cusip"],
-        }
+def calc_implied_repo_for_tenor(
+    futures_df: pd.DataFrame,
+    bonds: pd.DataFrame,
+    tenor: str,
+    other_gap: pd.Series | None = None,
+) -> pd.DataFrame:
+    """IRR per date for one tenor, with the best bond and delivery day.
+
+    Days with bad futures prices and untraded days are still in it;
+    ``calc_arbitrage_spread`` removes them.
+    """
+    return best_choice(bond_candidates(futures_df, bonds, tenor, other_gap), tenor)
+
+
+def load_bonds_with_yields(data_dir: Path = DATA_DIR) -> pd.DataFrame:
+    """All CRSP notes and bonds with more than 13 months left, with yield and dv01."""
+    bonds = load_bonds(data_dir)
+    enough = bonds["maturity"] > bonds["Date"] + pd.DateOffset(months=13)
+    return add_yields(bonds[enough].reset_index(drop=True))
+
+
+def calc_choices(data_dir: Path = DATA_DIR) -> pd.DataFrame:
+    """``calc_implied_repo_for_tenor`` for all tenors, one below the other."""
+    bonds = load_bonds_with_yields(data_dir)
+    futures = {tenor: load_futures_inputs(tenor, data_dir) for tenor in TENOR_YEARS}
+    gaps = pd.DataFrame(
+        {t: price_gap(df.drop_duplicates("Date"), bonds) for t, df in futures.items()}
     )
-    return out.drop_duplicates(subset=["Date"]).set_index("Date").sort_index()
+    choices = []
+    for tenor, df in futures.items():
+        print(f">> Choosing the bond and the delivery day for {tenor}...")
+        other_gap = gaps.drop(columns=tenor).median(axis=1)
+        df = df.drop_duplicates("Date")
+        choices.append(calc_implied_repo_for_tenor(df, bonds, tenor, other_gap))
+    return pd.concat(choices)
 
 
-def calc_irr(data_dir: Path = DATA_DIR) -> tuple[pd.DataFrame, pd.DataFrame]:
+def calc_irr(
+    data_dir: Path = DATA_DIR, choices: pd.DataFrame | None = None
+) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Implied repo and holding period for all tenors.
 
     Returns (implied_repo_df, holding_period_df), each indexed by Date with
     one column per tenor. Implied repo in bps; holding period in days.
     """
-    bonds = load_bond_terms(data_dir)
-    repo_frames = []
-    holding_frames = []
-    for tenor in TENOR_YEARS:
-        print(f">> Computing delivery-adjusted IRR for {tenor}...")
-        futures_df = load_futures_inputs(tenor, data_dir)
-        one = calc_implied_repo_for_tenor(futures_df, bonds, tenor)
-        if not one.empty:
-            repo_frames.append(
-                one[["implied_repo_bps"]].rename(columns={"implied_repo_bps": tenor})
-            )
-            holding_frames.append(
-                one[["holding_period_days"]].rename(
-                    columns={"holding_period_days": tenor}
-                )
-            )
-    if not repo_frames:
-        return pd.DataFrame(), pd.DataFrame()
-    implied_repo_df = pd.concat(repo_frames, axis=1).sort_index()
-    holding_period_df = pd.concat(holding_frames, axis=1).sort_index()
-    return implied_repo_df, holding_period_df
+    if choices is None:
+        choices = calc_choices(data_dir)
+    wide = choices.pivot(columns="tenor", values=["implied_repo_bps", "holding_period_days"])
+    tenors = [t for t in TENOR_YEARS if t in choices["tenor"].unique()]
+    return wide["implied_repo_bps"][tenors], wide["holding_period_days"][tenors]
 
 
 def calc_ois_at_holding_period(
@@ -611,79 +736,23 @@ def fut_px_at_another_time(prices: pd.DataFrame, bps_per_point: pd.Series) -> pd
     return (mismatch.abs() > MAX_PRICE_ERROR) & front_trades & early
 
 
-def wrong_bond_days(
-    futures_df: pd.DataFrame, bonds: pd.DataFrame, bond_prices: pd.DataFrame
-) -> pd.Series:
-    """True, by Date, where Bloomberg changes the CTD to a bond that is not cheapest.
-
-    The cheapest bond to deliver is the one with the highest implied repo. When
-    the CTD changes within a contract, the bond of the day before gets its price
-    from CRSP: as it is, and moved by the gap between Bloomberg's and CRSP's
-    price of the new bond, because CRSP quotes at another time of the day. If
-    the old bond is better by more than ``MAX_PRICE_ERROR`` both ways, the new
-    one is not the cheapest. Delivery is on the last day, as in Bloomberg's
-    choice. Uses no later data.
-    """
-    needed = ["clean_price", "px_last", "fut_ctd_cusip", "fut_dlv_dt_last"]
-    df = futures_df.dropna(subset=needed).sort_values("Date").reset_index(drop=True)
-    crsp = bond_prices.set_index(["tcusip", "caldt"])["clean_price"]
-
-    def crsp_price(cusip):
-        days = pd.MultiIndex.from_arrays([cusip, df["Date"]])
-        return pd.Series(crsp.reindex(days).to_numpy(), index=df.index)
-
-    old = df.shift()
-    price = crsp_price(old["fut_ctd_cusip"])
-    gap = (df["clean_price"] - crsp_price(df["fut_ctd_cusip"])).fillna(0)
-    changed = (
-        (df["fut_ctd_cusip"] != old["fut_ctd_cusip"])
-        & (df["current_contract_month_yr"] == old["current_contract_month_yr"])
-        & price.notna()
-    )
-    bad = pd.Series(False, index=pd.DatetimeIndex(df["Date"]))
-    if not changed.any():
-        return bad
-    with_old_bond = df.assign(
-        fut_ctd_cusip=old["fut_ctd_cusip"], fut_cnvs_factor=old["fut_cnvs_factor"]
-    )
-    old_repo = [
-        implied_repo_on_last_delivery_day(
-            with_old_bond.assign(clean_price=p)[changed], bonds
-        )
-        for p in (price, price + gap)
-    ]
-    new_repo = implied_repo_on_last_delivery_day(df[changed], bonds)
-    gain = np.minimum(*old_repo) - new_repo
-    bad.loc[gain.index[gain > MAX_PRICE_ERROR]] = True
-    return bad
-
-
 def bad_data_days(
     tenor: str,
     spread: pd.Series,
     holding_days: pd.Series,
     data_dir: Path = DATA_DIR,
 ) -> pd.DataFrame:
-    """Days with a wrong futures price or a wrong bond, one column per reason."""
+    """Days with a wrong futures price, one column per reason."""
     futures = load_futures_inputs(tenor, data_dir).drop_duplicates("Date")
     prices = load_contract_prices(tenor, data_dir)
-    by_day = futures.set_index("Date")
     # What one point of the futures price is worth in the implied repo
-    bps_per_point = (
-        10_000 * by_day["fut_cnvs_factor"] / by_day["clean_price"]
-        / (holding_days.reindex(by_day.index) / 360)
-    )  # fmt: skip
-    crsp = pull_crsp_treasury.load_CRSP_treasury_for_irr(data_dir=data_dir)
-    crsp = crsp[["tcusip", "caldt", "clean_price"]].astype({"clean_price": float})
+    futures_price = futures.set_index("Date")["futures_price"]
+    years = holding_days.reindex(futures_price.index) / 360
+    bps_per_point = 10_000 / futures_price / years
     reasons = {
         "placeholder": placeholder_days(prices),
         "first price corrected": corrected_first_prices(prices, spread, bps_per_point),
         "FUT_PX at another time": fut_px_at_another_time(prices, bps_per_point),
-        "wrong bond": wrong_bond_days(
-            futures,
-            load_bond_terms(data_dir),
-            crsp.drop_duplicates(["tcusip", "caldt"]),
-        ),
     }
     return pd.DataFrame(
         {name: flag.reindex(spread.index, fill_value=False) for name, flag in reasons.items()}
@@ -754,9 +823,11 @@ def load_basis_adj(data_dir: Path = DATA_DIR) -> pd.DataFrame:
 
 
 def main():
-    implied_repo_df, holding_period_df = calc_irr(data_dir=DATA_DIR)
-    if implied_repo_df.empty:
+    choices = calc_choices(DATA_DIR)
+    if choices.empty:
         raise RuntimeError("No implied repo produced; check input data.")
+    choices.reset_index().to_parquet(DATA_DIR / CHOICE_FILE, index=False)
+    implied_repo_df, holding_period_df = calc_irr(DATA_DIR, choices)
 
     implied_repo_df.reset_index().to_parquet(
         DATA_DIR / "implied_repo_delivery_adjusted.parquet", index=False

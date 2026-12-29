@@ -121,11 +121,17 @@ def test_stress_is_larger_than_calm(basis, name):
 # --- The timing option ------------------------------------------------------------------
 
 
-def test_the_two_methods_agree_when_the_short_delivers_late(basis):
+def test_the_two_methods_agree_when_the_short_delivers_late(basis, choice):
     """2010 to 2017: short rates near zero, so waiting is best and the option is worth
-    nothing. The methods share only the OIS file and Bloomberg's prices."""
-    gap = (basis["adjusted"] - basis["bbg"]).loc["2010":"2017"].abs()
-    assert (gap.median() < 0.1).all() and (gap.max() < 2).all()
+    nothing. The methods share only the OIS file and Bloomberg's prices. On 2 to 13% of the
+    days (by tenor) another bond is better than Bloomberg's, by 1 to 4 bp in the median."""
+    gap = (basis["adjusted"] - basis["bbg"]).loc["2010":"2017"]
+    same = (choice["cusip"] == choice["fut_ctd_cusip"]).unstack("tenor").reindex(gap.index)
+    same = same[gap.columns].eq(True)
+    assert (gap.abs().median() < 0.1).all()
+    assert (gap[same].abs().max() < 2).all()
+    others = gap[~same].stack()
+    assert others.min() > -2 and others.groupby(level=1).median().max() < 5
 
 
 def test_the_option_pays_when_short_rates_are_above_bond_yields(basis):

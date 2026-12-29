@@ -5,7 +5,8 @@ Adapted from the test suite by George Lord and Max Zhalilo
 (https://github.com/maxz073/p10_Siriwardane_et_al_2026): contract date
 helpers, the IRR formula, and OIS interpolation; plus the bond calendar, the
 coupon schedule, the delivery-timing option, and checks that no value depends
-on later data. The checks for bad data have their own file, test_bad_data.py.
+on later data. The checks for bad data, the basket of bonds and the choice among them
+have their own files: test_bad_data.py, test_deliverable_bonds.py, test_bond_choice.py.
 The last tests use the files in _data and skip without them.
 """
 
@@ -28,15 +29,16 @@ from calc_basis_delivery_adjusted import (
     _parse_contract_month_yr,
     _settlement_date,
     accrued_interest,
+    add_yields,
     calc_arbitrage_spread,
     calc_implied_repo_for_tenor,
     calc_irr,
     calc_ois_at_holding_period,
     implied_repo_on_last_delivery_day,
-    load_bond_terms,
     load_futures_inputs,
 )
 from format_bbg_basis_treas_sf import deferred_contract_traded
+from made_up import write_crsp
 from settings import config
 
 DATA_DIR = Path(config("DATA_DIR"))
@@ -147,8 +149,8 @@ def test_irr_series_applies_formula_and_masks_invalid_rows():
     assert np.isnan(out.loc[idx[3]])
 
 
-def _inputs(coupon_rate, futures_price, clean_price=100.0, maturity="2045-11-15"):
-    """Synthetic single-date futures and bond inputs for one CTD bond.
+def _inputs(coupon_rate, futures_price, clean_price=100.0, maturity="2045-11-15", tenor="20Y"):
+    """Synthetic single-date futures and bond inputs, with one bond in the basket.
 
     The contract month is March 2025 (delivery window Mar 3 - Mar 31).
     """
@@ -163,15 +165,20 @@ def _inputs(coupon_rate, futures_price, clean_price=100.0, maturity="2045-11-15"
             "current_contract_month_yr": ["MAR 25"],
         }
     )
-    futures = _delivery_dates_from_contract_month(futures, "10Y")
+    futures = _delivery_dates_from_contract_month(futures, tenor)
     bonds = pd.DataFrame(
         {
-            "tcusip": ["912810AA"],
-            "coupon_rate": [coupon_rate],
-            "maturity": [pd.Timestamp(maturity)],
+            "Date": futures["Date"],
+            "cusip": "912810AA",
+            "crsp_price": clean_price,
+            "coupon_rate": coupon_rate,
+            "maturity": pd.Timestamp(maturity),
+            "issued": pd.Timestamp("2025-01-15"),
+            "term_at_issue": 60,
+            "reopened": pd.NaT,
         }
     )
-    return futures, bonds
+    return futures, add_yields(bonds)
 
 
 def test_futures_price_is_the_one_at_the_time_of_the_bond_price(tmp_path):
@@ -199,7 +206,7 @@ def test_optimal_delivery_is_late_when_carry_is_positive():
     # gain comes from coupon accrual, which grows with the holding period:
     # the optimal delivery date is the LAST delivery day.
     futures, bonds = _inputs(coupon_rate=12.0, futures_price=110.0)
-    out = calc_implied_repo_for_tenor(futures, bonds, "10Y")
+    out = calc_implied_repo_for_tenor(futures, bonds, "20Y")
     assert out["optimal_delivery_date"].iloc[0] == pd.Timestamp("2025-03-31")
 
 
@@ -209,7 +216,7 @@ def test_optimal_delivery_is_early_when_carry_is_negative():
     # financing clock keeps running: the per-day return is maximized by
     # delivering on the FIRST delivery day.
     futures, bonds = _inputs(coupon_rate=0.0, futures_price=112.0)
-    out = calc_implied_repo_for_tenor(futures, bonds, "10Y")
+    out = calc_implied_repo_for_tenor(futures, bonds, "20Y")
     assert out["optimal_delivery_date"].iloc[0] == pd.Timestamp("2025-03-03")
 
 
@@ -228,18 +235,24 @@ def test_intervening_coupon_enters_the_implied_repo():
 def test_implied_repo_is_never_below_the_last_delivery_day_value():
     for coupon in [0.0, 2.0, 5.0, 9.0]:
         for price in [108.0, 110.0, 111.0, 113.0]:
-            for maturity in ["2045-11-15", "2045-02-15", "2030-03-31"]:
-                futures, bonds = _inputs(coupon, price, maturity=maturity)
-                best = calc_implied_repo_for_tenor(futures, bonds, "10Y")
+            for maturity, tenor in [("2045-11-15", "20Y"), ("2045-02-15", "20Y"), ("2030-03-31", "5Y")]:
+                futures, bonds = _inputs(coupon, price, maturity=maturity, tenor=tenor)
+                best = calc_implied_repo_for_tenor(futures, bonds, tenor)
                 last = implied_repo_on_last_delivery_day(futures, bonds)
                 assert best["implied_repo_bps"].iloc[0] >= last.iloc[0] - 1e-9
+
+
+# Maturity of a bond in the basket of each September 2025 contract
+IN_THE_BASKET = {
+    2: "2027-07-31", 5: "2029-12-31", 10: "2032-05-31", 20: "2044-05-15", 30: "2054-05-15",
+}  # fmt: skip
 
 
 def _write_raw_files(folder: Path, dates, volume=None):
     """Raw files as the two pulls save them, with random synthetic prices.
 
     The front contract moves with the deferred one, at a slightly different distance
-    every day, so that no price is a placeholder.
+    every day, so that no price is a placeholder. Each contract has its own bond.
     """
     n = len(dates)
     rng = np.random.default_rng(0)
@@ -250,7 +263,6 @@ def _write_raw_files(folder: Path, dates, volume=None):
             "CURRENT_CONTRACT_MONTH_YR": "SEP 25",
             "FUT_AGGTE_VOL": 1_000_000.0,
             "FUT_CNVS_FACTOR": 0.9,
-            "FUT_CTD_CUSIP": "912810AA",
             "FUT_CTD_GROSS_BASIS": rng.normal(10, 3, n),
         }
     )
@@ -261,17 +273,14 @@ def _write_raw_files(folder: Path, dates, volume=None):
     front["CURRENT_CONTRACT_MONTH_YR"] = "JUN 25"
     front["PX_LAST"] += 0.5 + 0.01 * (np.arange(n) % 3)
     for years in TENOR_YEARS.values():
-        futures.to_parquet(folder / f"treasury_{years}y_2.parquet", index=False)
+        second = futures.assign(FUT_CTD_CUSIP=f"BOND{years}")
+        second.to_parquet(folder / f"treasury_{years}y_2.parquet", index=False)
         front.to_parquet(folder / f"treasury_{years}y_1.parquet", index=False)
-    pd.DataFrame(
-        {
-            "tcusip": ["912810AA"],
-            "caldt": [dates[0]],
-            "coupon_rate": [4.0],
-            "clean_price": [99.0],
-            "tmatdt": [pd.Timestamp("2032-05-31")],
-        }
-    ).to_parquet(folder / "crsp_treasury_ctd.parquet", index=False)
+    bonds = [
+        (f"BOND{years}", 4.0, "2025-01-15", maturity, 99.0)
+        for years, maturity in IN_THE_BASKET.items()
+    ]
+    write_crsp(folder, bonds, dates)
     pd.DataFrame(
         {
             "Date": dates,
@@ -373,11 +382,11 @@ def _need(*names):
 
 @pytest.mark.filterwarnings("ignore:NO VOLUME FILTER")
 @pytest.mark.parametrize("tenor", list(TENOR_YEARS))
-def test_reproduces_bloomberg_implied_repo_on_last_delivery_day(tenor):
+def test_reproduces_bloomberg_implied_repo_on_last_delivery_day(real_bonds, tenor):
     """Without the timing option, our IRR is Bloomberg's FUT_IMPLIED_REPO_RT."""
     name = f"treasury_{TENOR_YEARS[tenor]}y_2.parquet"
-    _need(name, "crsp_treasury_ctd.parquet")
-    futures, bonds = load_futures_inputs(tenor), load_bond_terms()
+    _need(name)
+    futures, bonds = load_futures_inputs(tenor), real_bonds
     ours = implied_repo_on_last_delivery_day(futures, bonds)
     raw = pd.read_parquet(DATA_DIR / name).set_index("Date")
     bloomberg = raw["FUT_IMPLIED_REPO_RT"].astype(float) * 100
@@ -386,15 +395,15 @@ def test_reproduces_bloomberg_implied_repo_on_last_delivery_day(tenor):
     assert error.median() < 0.01
     assert (error > 0.5).mean() < 0.02
 
-    best = calc_implied_repo_for_tenor(futures, bonds, tenor)["implied_repo_bps"]
+    best = calc_implied_repo_for_tenor(futures, bonds, tenor)["implied_repo_of_bloombergs_bond"]
     fixed = implied_repo_on_last_delivery_day(futures, bonds, "futures_price")
     assert (best - fixed).min() > -1e-6
 
 
 def test_accrued_interest_matches_crsp():
-    _need("crsp_treasury_ctd.parquet")
+    _need("crsp_treasury_notes_bonds.parquet")
     df = pd.read_parquet(
-        DATA_DIR / "crsp_treasury_ctd.parquet",
+        DATA_DIR / "crsp_treasury_notes_bonds.parquet",
         columns=["caldt", "tmatdt", "coupon_rate", "accrued_interest_begin"],
     ).astype({"coupon_rate": float, "accrued_interest_begin": float})
     ours = accrued_interest(df["coupon_rate"], df["tmatdt"], df["caldt"])

@@ -332,8 +332,8 @@ def test_price_gap_is_a_few_basis_points(raw, real_bonds):
 
 @pytest.fixture(scope="module")
 def from_crsp(data):
-    data("treasury_sf_basis_crsp.parquet")
-    return load_basis("treasury_sf_basis_crsp", adjusted.DATA_DIR)
+    data("treasury_sf_basis.parquet")
+    return load_basis("basis_crsp_only", adjusted.DATA_DIR)
 
 
 def test_the_series_without_bloombergs_bonds_agrees(basis, from_crsp):

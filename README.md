@@ -2,18 +2,14 @@
 
 Daily implied repo rate of buying a Treasury and delivering it into a futures contract, minus the OIS rate of the same maturity, for five tenors, from 2004 to May 2025.
 
-**Replication.** The Bloomberg version replicates the Treasury spot-futures series of Siriwardane, Sunderam and Wallen (2025) to within 0.2 basis points on every common day, while our main version uses the best bond and delivery date for the seller of the future (see the [replication notes](docs_src/replication_notes.md#methods-summary)).
+**Replication.** The column `basis_bloomberg` replicates the Treasury spot-futures series of Siriwardane, Sunderam and Wallen (2025) to within 0.2 basis points on every common day, while our main version uses the best bond and delivery date for the seller of the future, also a note that will be issued before delivery (see the [replication notes](docs_src/replication_notes.md#methods-summary)).
 
 ## What you get
 
 | File in `_data/` | Content |
 |---|---|
-| `ftsfr_treasury_sf_basis.parquet` | Our basis: the implied repo rate is computed with the best bond and delivery date |
-| `ftsfr_treasury_sf_basis_bbg.parquet` | The same with Bloomberg's implied repo rate, which assumes delivery on the last day |
-| `treasury_sf_basis_versions.parquet` | Several ways to calculate the basis side by side, one row per day (`ds`) and `tenor` |
-| `treasury_sf_basis_crsp.parquet` | To compare: our basis with CRSP bond prices only. It starts in December 2001 and is noisy |
-
-Columns of the others: `unique_id` (`Treasury_SF_2Y`, `5Y`, `10Y`, `20Y`, `30Y`), `ds` (date) and `y` (basis points).
+| `ftsfr_treasury_sf_basis.parquet` | The basis that we recommend: `unique_id` (`Treasury_SF_2Y`, `5Y`, `10Y`, `20Y`, `30Y`), `ds` (date) and `y` (basis points) |
+| `treasury_sf_basis.parquet` | One row per `date` and `tenor`: the same series (`basis`), four other ways to calculate it, the net basis, and the inputs |
 
 ## Quickstart
 
@@ -53,8 +49,8 @@ has revised its data.
 - **Positive means that futures are rich:** buying the bond and selling the future earns more than OIS.
 - **20Y is the classic bond contract (US)** and 30Y the Ultra Bond contract (WN).
 - **There are gaps.** Like Siriwardane, Sunderam and Wallen, we drop the days on which the contract did not trade. In the 30Y this is about a third of the days. Nothing is filled in.
-- **Large values stay if the data behind them are good.** Apart from these gaps, our main version leaves out only days with a wrong price. The Bloomberg version uses the authors' outlier rule, which looks 45 days ahead.
-- **There is more than one way to calculate the basis.** On some days our main version is far too low, above all in the 2Y of 2004 and 2005, because the futures price already reflects a note that is not issued yet. The versions file adds that note, and also has the front contract and the net basis ([which one to use](docs_src/replication_notes.md#several-ways-to-calculate-the-basis)).
+- **Large values stay if the data behind them are good.** Apart from these gaps, our main version leaves out only days with a wrong price. `basis_bloomberg` uses the authors' outlier rule, which looks 45 days ahead.
+- **There is more than one way to calculate the basis.** Our main version counts notes that are not issued yet, because the futures price already reflects them. On those days it is an estimate and not a trade that you could do (`uses_unissued`: most days of the 2Y in 2004 and 2005, and 4% of the days in the 10Y). `basis_issued_only` has issued bonds only ([which one to use](docs_src/replication_notes.md#several-ways-to-calculate-the-basis)).
 - **Take care with March 2020.** The sign of the 20Y and 30Y basis in that month depends on the source of the bond price.
 
 ## Method

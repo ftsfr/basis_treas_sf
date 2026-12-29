@@ -7,11 +7,12 @@ Pipeline stages:
 2. pull_crsp: CRSP daily prices of all Treasury notes and bonds (requires WRDS)
    pull_wrds_futures: volume of each futures contract (requires WRDS)
 3. format_bbg: combine per-tenor futures files; build last-day mapping
-4. calc_bbg: basis using Bloomberg's implied repo (old method)
-5. calc_adj: basis with the best bond and delivery date for the short (corrected
-   method, building on Lord and Zhalilo)
+4. calc_bbg: basis using Bloomberg's implied repo (the paper's method)
+   calc_adj: basis with the best issued bond and delivery date for the short
+   (building on Lord and Zhalilo)
    calc_crsp: the same without Bloomberg's bond fields, to compare
-6. format_ftsfr: FTSFR standardized long-format datasets (both methods)
+5. calc_versions: treasury_sf_basis, with the main series and the versions above
+6. format_ftsfr: the main series in the FTSFR long format
 7. compare_to_papers: our numbers next to Table 1 of Siriwardane et al.
 8. test: checks of the inputs, the code, and the datasets
 9. generate_charts, run_notebooks, generate_pipeline_site
@@ -168,7 +169,7 @@ def task_format_bbg():
 
 
 def task_calc_bbg():
-    """Calculate the basis using Bloomberg's implied repo (old method)."""
+    """Calculate the basis using Bloomberg's implied repo (the paper's method)."""
     return {
         "actions": ["python src/calc_basis_bloomberg.py"],
         "file_dep": [
@@ -186,7 +187,7 @@ def task_calc_bbg():
 
 
 def task_calc_adj():
-    """Calculate the basis with the best bond and delivery date (corrected).
+    """Calculate the basis with the best issued bond and delivery date.
 
     The intermediate implied-repo file keeps the days with bad data and the
     untraded days; only the basis file is cleaned.
@@ -233,19 +234,20 @@ def task_calc_crsp():
             DATA_DIR / "ois.parquet",
             *FUTURES_FILES,
         ],
-        "targets": [DATA_DIR / "treasury_sf_basis_crsp.parquet"],
+        "targets": [DATA_DIR / "basis_treas_sf_crsp.parquet"],
         "verbosity": 2,
         "task_dep": ["pull_bbg", "pull_crsp", "pull_wrds_futures"],
     }
 
 
 def task_calc_versions():
-    """Put several ways to calculate the basis side by side."""
+    """The main series and the other ways to calculate the basis, side by side."""
     return {
         "actions": ["python src/calc_basis_versions.py"],
         "file_dep": [
             "src/calc_basis_versions.py",
             "src/calc_basis_bloomberg.py",
+            "src/calc_basis_crsp_prices.py",
             "src/calc_basis_delivery_adjusted.py",
             "src/deliverable_bonds.py",
             "src/format_bbg_basis_treas_sf.py",
@@ -257,29 +259,27 @@ def task_calc_versions():
             *FUTURES_FILES,
             DATA_DIR / "basis_treas_sf_adj.parquet",
             DATA_DIR / "basis_treas_sf_bbg.parquet",
+            DATA_DIR / "basis_treas_sf_crsp.parquet",
             DATA_DIR / "basis_days_left_out.parquet",
         ],
-        "targets": [DATA_DIR / "treasury_sf_basis_versions.parquet"],
+        "targets": [DATA_DIR / "treasury_sf_basis.parquet"],
         "verbosity": 2,
-        "task_dep": ["calc_bbg", "calc_adj"],
+        "task_dep": ["calc_bbg", "calc_adj", "calc_crsp"],
     }
 
 
 def task_format_ftsfr():
-    """Create FTSFR standardized datasets (both methods)."""
+    """Create the FTSFR standardized dataset (the main series)."""
     return {
         "actions": ["python src/create_ftsfr_datasets.py"],
         "file_dep": [
             "src/create_ftsfr_datasets.py",
-            DATA_DIR / "basis_treas_sf_adj.parquet",
-            DATA_DIR / "basis_treas_sf_bbg.parquet",
+            "src/calc_basis_versions.py",
+            DATA_DIR / "treasury_sf_basis.parquet",
         ],
-        "targets": [
-            DATA_DIR / "ftsfr_treasury_sf_basis.parquet",
-            DATA_DIR / "ftsfr_treasury_sf_basis_bbg.parquet",
-        ],
+        "targets": [DATA_DIR / "ftsfr_treasury_sf_basis.parquet"],
         "verbosity": 2,
-        "task_dep": ["calc_bbg", "calc_adj"],
+        "task_dep": ["calc_versions"],
     }
 
 
@@ -289,12 +289,11 @@ def task_compare_to_papers():
         "actions": ["python src/compare_to_papers.py"],
         "file_dep": [
             "src/compare_to_papers.py",
-            DATA_DIR / "ftsfr_treasury_sf_basis.parquet",
-            DATA_DIR / "ftsfr_treasury_sf_basis_bbg.parquet",
+            DATA_DIR / "treasury_sf_basis.parquet",
         ],
         "targets": [OUTPUT_DIR / "table_1.csv"],
         "verbosity": 2,
-        "task_dep": ["format_ftsfr"],
+        "task_dep": ["calc_versions"],
     }
 
 
@@ -311,13 +310,11 @@ def task_test():
             WRDS_FUTURES_FILE,
             DATA_DIR / "basis_days_left_out.parquet",
             DATA_DIR / "bond_and_delivery_day.parquet",
-            DATA_DIR / "treasury_sf_basis_crsp.parquet",
-            DATA_DIR / "treasury_sf_basis_versions.parquet",
+            DATA_DIR / "treasury_sf_basis.parquet",
             DATA_DIR / "ftsfr_treasury_sf_basis.parquet",
-            DATA_DIR / "ftsfr_treasury_sf_basis_bbg.parquet",
         ],
         "verbosity": 2,
-        "task_dep": ["compare_to_papers", "calc_crsp", "calc_versions"],
+        "task_dep": ["compare_to_papers", "format_ftsfr"],
     }
 
 
@@ -327,8 +324,7 @@ def task_generate_charts():
         "actions": ["python src/plot_figures.py"],
         "file_dep": [
             "src/plot_figures.py",
-            DATA_DIR / "ftsfr_treasury_sf_basis.parquet",
-            DATA_DIR / "ftsfr_treasury_sf_basis_bbg.parquet",
+            DATA_DIR / "treasury_sf_basis.parquet",
         ],
         "targets": [
             OUTPUT_DIR / "treasury_sf_basis.html",
@@ -336,7 +332,7 @@ def task_generate_charts():
             OUTPUT_DIR / "treasury_sf_basis_comparison.html",
         ],
         "verbosity": 2,
-        "task_dep": ["format_ftsfr"],
+        "task_dep": ["calc_versions"],
     }
 
 
@@ -344,10 +340,7 @@ notebook_tasks = {
     "summary_treasury_sf_basis_ipynb": {
         "path": "./src/summary_treasury_sf_basis_ipynb.py",
         "file_dep": [
-            DATA_DIR / "ftsfr_treasury_sf_basis.parquet",
-            DATA_DIR / "ftsfr_treasury_sf_basis_bbg.parquet",
-            DATA_DIR / "implied_repo_delivery_adjusted.parquet",
-            DATA_DIR / "holding_period_days.parquet",
+            DATA_DIR / "treasury_sf_basis.parquet",
         ],
         "targets": [],
     },
@@ -380,7 +373,7 @@ def task_run_notebooks():
                 *notebook_tasks[notebook]["targets"],
             ],
             "clean": True,
-            "task_dep": ["format_ftsfr"],
+            "task_dep": ["calc_versions"],
         }
 
 

@@ -5,5 +5,9 @@ pipeline.
 
 - `treasury_sf_implied_rf.dta` (optional; do not commit it): the
   Siriwardane, Sunderam, and Wallen reference series for the Treasury
-  spot-futures spread. When present, `tests/test_replication.py` compares the pipeline outputs against
+  spot-futures spread. It is an output of their public code
+  (<https://github.com/esiriwardane/arbitrage-spreads-public>), but not a file in that
+  repository, and we know no public address for it, so there is no task that
+  downloads it. Nothing in the pipeline needs it. When present,
+  `tests/test_replication.py` compares the pipeline outputs against
   it; when absent, those tests skip.

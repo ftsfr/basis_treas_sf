@@ -1,5 +1,5 @@
 """
-Checks of the two published files against the paper, market history and each other.
+Checks of the main series and the paper's method against the paper, market history and each other.
 """
 
 import numpy as np
@@ -8,8 +8,6 @@ import pytest
 
 from calc_basis_delivery_adjusted import SAME_TIME_START
 from compare_to_papers import SAMPLE, TABLE_1, TENORS, table_1
-
-FILES = ["ftsfr_treasury_sf_basis", "ftsfr_treasury_sf_basis_bbg"]
 
 
 @pytest.fixture(scope="module")
@@ -26,9 +24,8 @@ def parts(data):
     }
 
 
-@pytest.mark.parametrize("name", FILES)
-def test_file_format(data, name):
-    df = pd.read_parquet(data(f"{name}.parquet"))
+def test_file_format(data):
+    df = pd.read_parquet(data("ftsfr_treasury_sf_basis.parquet"))
     assert list(df.columns) == ["unique_id", "ds", "y"]
     assert set(df["unique_id"]) == {f"Treasury_SF_{t}" for t in TENORS}
     assert df["ds"].dtype.kind == "M" and df["y"].dtype == "float64"
@@ -37,7 +34,7 @@ def test_file_format(data, name):
     assert df["ds"].dt.dayofweek.max() <= 4
 
 
-@pytest.mark.parametrize("name", ["adjusted", "bbg"])
+@pytest.mark.parametrize("name", ["main", "adjusted", "bbg"])
 def test_no_year_loses_its_days(basis, name):
     """The cleaning removes days, not a period. A year has about 250.
 
@@ -54,7 +51,7 @@ def test_no_year_loses_its_days(basis, name):
 # --- Table 1 of Siriwardane, Sunderam, and Wallen ----------------------------------------
 
 
-@pytest.mark.parametrize("name", ["adjusted", "bbg"])
+@pytest.mark.parametrize("name", ["main", "adjusted", "bbg"])
 @pytest.mark.parametrize("tenor", TENORS)
 def test_table_1(basis, name, tenor):
     """Mean, median and standard deviation of the absolute basis, 2010 to February 2020.
@@ -72,7 +69,7 @@ def test_table_1(basis, name, tenor):
     assert abs(ours["ar1"] - paper["ar1"]) < (0.1 if tenor == "30Y" else 0.05)
 
 
-@pytest.mark.parametrize("name", ["adjusted", "bbg"])
+@pytest.mark.parametrize("name", ["main", "adjusted", "bbg"])
 def test_basis_is_near_zero_in_normal_times(basis, name):
     """An arbitrage spread: small against the rate itself, with either sign."""
     assert (basis[name].loc[SAMPLE].mean().abs() < 15).all()
@@ -83,7 +80,7 @@ def test_basis_is_near_zero_in_normal_times(basis, name):
 # --- Known events -----------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("name", ["adjusted", "bbg"])
+@pytest.mark.parametrize("name", ["main", "adjusted", "bbg"])
 def test_march_2020(basis, name):
     """The dash for cash, March 9 to 20.
 
@@ -99,7 +96,7 @@ def test_march_2020(basis, name):
         assert crisis[tenor].min() < -100 and crisis[tenor].min() == spring[tenor].min()
 
 
-@pytest.mark.parametrize("name", ["adjusted", "bbg"])
+@pytest.mark.parametrize("name", ["main", "adjusted", "bbg"])
 def test_stress_is_larger_than_calm(basis, name):
     """The crisis of 2008 against the quiet year 2014. The Ultra Bond did not exist yet."""
     size = basis[name].drop(columns="30Y").abs()

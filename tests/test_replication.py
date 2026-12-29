@@ -1,7 +1,7 @@
 """
 Replication tests against the Siriwardane-Sunderam-Wallen reference series
-(``treasury_sf_implied_rf.dta`` in the authors' public release,
-https://github.com/esiriwardane/arbitrage-spreads-public).
+(``treasury_sf_implied_rf.dta``, an output of the authors' public code,
+https://github.com/esiriwardane/arbitrage-spreads-public, which has no data).
 
 The file is not part of this repository. Point the environment variable
 ``TREASURY_SF_REFERENCE`` at a copy, or place one in ``data_manual/``; the

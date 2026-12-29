@@ -1,6 +1,6 @@
 """
 The whole calculation on synthetic Bloomberg and WRDS files, from the raw files
-to the two published datasets.
+to the published datasets.
 
 Every tenor has its own prices, so that a swapped contract, a wrong sign, a
 wrong unit, or a mix-up of the two methods gives a wrong number.
@@ -11,9 +11,12 @@ import pandas as pd
 import pytest
 
 import calc_basis_bloomberg
+import calc_basis_crsp_prices
 import calc_basis_delivery_adjusted
+import calc_basis_versions
 import create_ftsfr_datasets
 import format_bbg_basis_treas_sf
+from deliverable_bonds import GRADE, conversion_factor
 from made_up import write_crsp, write_wrds_futures
 from pull_wrds_treasury_futures import CONTRACT_CODES
 
@@ -78,19 +81,17 @@ def datasets(tmp_path_factory):
             format_bbg_basis_treas_sf,
             calc_basis_bloomberg,
             calc_basis_delivery_adjusted,
+            calc_basis_crsp_prices,
+            calc_basis_versions,
             create_ftsfr_datasets,
         ]:
             patch.setattr(module, "DATA_DIR", folder)
             module.main()
 
-    def load(name):
-        df = pd.read_parquet(folder / name)
-        assert list(df.columns) == ["unique_id", "ds", "y"]
-        return df.pivot(index="ds", columns="unique_id", values="y")
-
-    return load("ftsfr_treasury_sf_basis.parquet"), load(
-        "ftsfr_treasury_sf_basis_bbg.parquet"
-    )
+    published = pd.read_parquet(folder / "ftsfr_treasury_sf_basis.parquet")
+    assert list(published.columns) == ["unique_id", "ds", "y"]
+    versions = pd.read_parquet(folder / "treasury_sf_basis.parquet")
+    return published, versions.set_index(["tenor", "date"])
 
 
 @pytest.mark.parametrize("tenor", list(MARKET))
@@ -108,9 +109,37 @@ def test_delivery_adjusted_basis_in_bps(datasets, tenor):
     bond = price * 0.9 + gross_basis / 32
     implied_repo = 10_000 * (price * 0.9 - bond) / bond * 360 / days
     ois = 100 * (3 + days / 365 + 0.01 * np.arange(10))
-    basis = datasets[0][f"Treasury_SF_{tenor}Y"]
-    assert list(basis.index) == list(DATES[TRADED])
-    assert np.allclose(basis, (implied_repo - ois)[TRADED])
+    published = datasets[0][datasets[0]["unique_id"] == f"Treasury_SF_{tenor}Y"]
+    assert list(published["ds"]) == list(DATES[TRADED])
+    assert np.allclose(published["y"], (implied_repo - ois)[TRADED])
+    # The same in the other file, with its inputs
+    one = datasets[1].loc[tenor]
+    traded = one.loc[DATES[TRADED]]
+    assert np.allclose(traded["basis"], published["y"])
+    assert np.allclose(traded["implied_repo"], implied_repo[TRADED])
+    assert np.allclose(traded["ois"], ois[TRADED])
+    assert (traded["futures_price"] == price).all() and (traded["volume"] == 5).all()
+    assert (traded["delivery_date"] == delivery).all()
+    assert (traded["ctd_cusip"] == f"BOND{tenor}").all()
+    assert (one["delivery_month"] == "2025-09-01").all()
+    # With CRSP's price of the bond, 90, and the factor of the exchange instead of 0.9. In
+    # these three it is a gain, or a loss, as above, so the delivery day is the same
+    if tenor in (2, 5, 20):
+        end, month = pd.Timestamp(MATURITY[tenor]), pd.Timestamp("2025-09-01")
+        left = (end.year - month.year) * 12 + end.month - month.month
+        step = GRADE[f"{tenor}Y"]["cf_step"]
+        factor = float(conversion_factor(0.0, left, step))
+        crsp_only = 10_000 * (price * factor - 90) / 90 * 360 / days - ois
+        assert np.allclose(traded["basis_crsp_only"], crsp_only[TRADED])
+    # The day without a trade has the volume, the contract, and the front contract only
+    # (2Y: the bond is too long for that one, so there is no row)
+    if tenor == 2:
+        assert list(one.index) == list(DATES[TRADED])
+        return
+    idle = one.loc[DATES[~TRADED][0]]
+    assert idle["volume"] == 0
+    assert idle[["basis", "basis_issued_only", "basis_bloomberg", "basis_crsp_only"]].isna().all()
+    assert one["basis_front_contract"].notna().all()
 
 
 @pytest.mark.parametrize("tenor", list(MARKET))
@@ -120,6 +149,6 @@ def test_bloomberg_basis_in_bps(datasets, tenor):
     # The curve points are placed at 90 and 180 days in this method
     ois_3m, ois_6m = 3 + 91 / 365, 3 + 182 / 365
     ois = ois_3m + (ois_6m - ois_3m) * (days - 90) / 90 + 0.01 * np.arange(10)
-    basis = datasets[1][f"Treasury_SF_{tenor}Y"]
+    basis = datasets[1].loc[tenor, "basis_bloomberg"].dropna()
     assert list(basis.index) == list(DATES[TRADED])
     assert np.allclose(basis, 100 * (MARKET[tenor][2] - ois)[TRADED])

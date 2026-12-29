@@ -2,10 +2,9 @@
 Plot Treasury cash-futures basis figures (Plotly HTML).
 
 Outputs (saved under OUTPUT_DIR):
-- ``treasury_sf_basis.html``: delivery-adjusted basis by tenor
-- ``treasury_sf_basis_bbg.html``: Bloomberg-method basis by tenor
-- ``treasury_sf_basis_comparison.html``: both methods overlaid, one subplot
-  per tenor
+- ``treasury_sf_basis.html``: the main series by tenor
+- ``treasury_sf_basis_bbg.html``: the paper's method (Bloomberg's implied repo) by tenor
+- ``treasury_sf_basis_comparison.html``: both overlaid, one subplot per tenor
 """
 
 from pathlib import Path
@@ -14,6 +13,7 @@ import pandas as pd
 import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 
+from calc_basis_versions import load_basis
 from settings import config
 
 DATA_DIR = Path(config("DATA_DIR"))
@@ -22,33 +22,12 @@ OUTPUT_DIR = Path(config("OUTPUT_DIR"))
 TENOR_ORDER = ["2Y", "5Y", "10Y", "20Y", "30Y"]
 
 
-def load_ftsfr_wide(file_path: Path) -> pd.DataFrame:
-    """Load an FTSFR long-format parquet and pivot to wide (Date x series)."""
-    df = pd.read_parquet(file_path)
-    df_wide = df.pivot(index="ds", columns="unique_id", values="y")
-    df_wide.index = pd.to_datetime(df_wide.index)
-    return df_wide.sort_index()
-
-
-def _tenor_columns(df_wide: pd.DataFrame) -> list[str]:
-    return [
-        f"Treasury_SF_{t}" for t in TENOR_ORDER if f"Treasury_SF_{t}" in df_wide.columns
-    ]
-
-
 def plot_basis_by_tenor(df_wide: pd.DataFrame, title: str, save_path: Path) -> go.Figure:
     """One line per tenor."""
     fig = go.Figure()
-    for col in _tenor_columns(df_wide):
-        s = df_wide[col].dropna()
-        if s.empty:
-            continue
-        fig.add_trace(
-            go.Scatter(
-                x=s.index, y=s.values, mode="lines",
-                name=col.replace("Treasury_SF_", ""),
-            )
-        )
+    for tenor in TENOR_ORDER:
+        s = df_wide[tenor].dropna()
+        fig.add_trace(go.Scatter(x=s.index, y=s.values, mode="lines", name=tenor))
     fig.add_hline(y=0.0, line_dash="dash", line_color="black")
     fig.update_layout(
         title=title,
@@ -64,23 +43,21 @@ def plot_basis_by_tenor(df_wide: pd.DataFrame, title: str, save_path: Path) -> g
 
 
 def plot_method_comparison(
-    df_adj: pd.DataFrame, df_bbg: pd.DataFrame, save_path: Path
+    df_main: pd.DataFrame, df_bbg: pd.DataFrame, save_path: Path
 ) -> go.Figure:
     """Overlay the two methods, one subplot per tenor."""
-    tenors = [t for t in TENOR_ORDER if f"Treasury_SF_{t}" in df_adj.columns]
+    tenors = TENOR_ORDER
     fig = make_subplots(
         rows=len(tenors), cols=1, shared_xaxes=True,
         subplot_titles=[f"{t} tenor" for t in tenors],
         vertical_spacing=0.04,
     )
     for i, tenor in enumerate(tenors, start=1):
-        col = f"Treasury_SF_{tenor}"
-        s_adj = df_adj[col].dropna() if col in df_adj.columns else pd.Series(dtype=float)
-        s_bbg = df_bbg[col].dropna() if col in df_bbg.columns else pd.Series(dtype=float)
+        s_main, s_bbg = df_main[tenor].dropna(), df_bbg[tenor].dropna()
         fig.add_trace(
             go.Scatter(
-                x=s_adj.index, y=s_adj.values, mode="lines",
-                name="Delivery-adjusted", legendgroup="adj",
+                x=s_main.index, y=s_main.values, mode="lines",
+                name="Main series", legendgroup="main",
                 line=dict(color="#1f77b4"), showlegend=(i == 1),
             ),
             row=i, col=1,
@@ -95,7 +72,7 @@ def plot_method_comparison(
         )
         fig.add_hline(y=0.0, line_dash="dash", line_color="black", row=i, col=1)
     fig.update_layout(
-        title="Treasury Cash-Futures Basis: Delivery-Adjusted vs Bloomberg Method",
+        title="Treasury Cash-Futures Basis: Main Series vs Bloomberg Method",
         template="plotly_white",
         height=250 * len(tenors),
         hovermode="x unified",
@@ -109,12 +86,12 @@ def plot_method_comparison(
 def main():
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
-    df_adj = load_ftsfr_wide(DATA_DIR / "ftsfr_treasury_sf_basis.parquet")
-    df_bbg = load_ftsfr_wide(DATA_DIR / "ftsfr_treasury_sf_basis_bbg.parquet")
+    df_main = load_basis("basis", DATA_DIR)
+    df_bbg = load_basis("basis_bloomberg", DATA_DIR)
 
     plot_basis_by_tenor(
-        df_adj,
-        "Treasury Cash-Futures Basis (Delivery-Adjusted Implied Repo - OIS)",
+        df_main,
+        "Treasury Cash-Futures Basis (Implied Repo of the Best Bond and Delivery Day - OIS)",
         OUTPUT_DIR / "treasury_sf_basis.html",
     )
     plot_basis_by_tenor(
@@ -123,7 +100,7 @@ def main():
         OUTPUT_DIR / "treasury_sf_basis_bbg.html",
     )
     plot_method_comparison(
-        df_adj, df_bbg, OUTPUT_DIR / "treasury_sf_basis_comparison.html"
+        df_main, df_bbg, OUTPUT_DIR / "treasury_sf_basis_comparison.html"
     )
     print(">> Saved treasury_sf_basis.html, treasury_sf_basis_bbg.html, "
           "treasury_sf_basis_comparison.html")

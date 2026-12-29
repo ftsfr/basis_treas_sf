@@ -23,7 +23,7 @@ publish = true
 
 [dataframes.ftsfr_treasury_sf_basis]
 name = "ftsfr_treasury_sf_basis"
-description = "Daily Treasury cash-futures basis (delivery-adjusted implied repo minus OIS) for 5 tenors"
+description = "Daily Treasury cash-futures basis (implied repo of the best bond and delivery day, minus OIS) for 5 tenors"
 sources = [
     "Bloomberg Treasury futures",
     "Bloomberg USD OIS",
@@ -67,10 +67,11 @@ pull_method = "Futures, CTD gross basis, and OIS pulled from Bloomberg via xbbg;
 path = "./_data/ftsfr_treasury_sf_basis.parquet"
 date_col = "ds"
 docs = """
-## Treasury Cash-Futures Basis (Delivery-Adjusted)
+## Treasury Cash-Futures Basis
 
 Daily Treasury cash-futures basis in basis points, computed with the implied repo
-rate of the best bond and delivery date for the short. The choice of the date follows
+rate of the best bond and delivery date for the short, also counting notes that the Treasury will issue
+before delivery. It is the column `basis` of `treasury_sf_basis`, which has the inputs and other ways to calculate the basis. The choice of the date follows
 George Lord and Max Zhalilo
 ([maxz073/p10_Siriwardane_et_al_2026](https://github.com/maxz073/p10_Siriwardane_et_al_2026)),
 which replicates the Treasury spot-futures appendix of Siriwardane,
@@ -142,10 +143,17 @@ another bond is the cheapest. Bloomberg's fields assume $T_{last}$ and understat
 the IRR whenever that is not optimal. With Bloomberg's bond and $T_d = T_{last}$, the
 formula reproduces `FUT_IMPLIED_REPO_RT` (median error 0.0003 bps).
 
-`bond_and_delivery_day.parquet` lists the chosen bond and date for each day, next to
-Bloomberg's bond. The two differ on more than 9 of 10 days in the 2Y from 2023 on, and on 4
-to 9% of the days otherwise. In the delivery month the futures price meets the price of our
+The bond and date of each day are in `treasury_sf_basis` (`ctd_cusip`, `delivery_date`). The bond is not Bloomberg's on more than
+9 of 10 days in the 2Y from 2023 on, and on 4 to 9% of the days otherwise. In the delivery month the futures price meets the price of our
 bond and not of Bloomberg's (see the replication notes).
+
+### Notes that are not issued yet
+
+If a note that will be issued before delivery is the cheapest one, the futures price already reflects it, and the basis of
+all issued bonds looks too low until the issue day (up to 268 bps). So the next scheduled 2-, 5-, 7-, and 10-year notes are in the
+basket too, at a yield from that day's curve. Such a note is used if it is better than all issued bonds by more than 25 bps: on
+365 days of the 2Y (346 of them in 2004 to 2006) and 220 days of the 10Y. **On these days the value is an estimate, and nobody could buy the
+note.** `uses_unissued` in `treasury_sf_basis` marks them, and `basis_issued_only` has the value without them.
 
 ### Financing benchmark and basis
 
@@ -160,10 +168,10 @@ $$
 ### Cleaning
 
 - **Days on which the contract did not trade are left out**, as in the paper (2,160 days in the whole
-  sample, 1,185 of them in the 30Y). The volume of each contract comes from WRDS. A day on which the volume is not known stays (13 days).
+  sample, 1,185 of them in the 30Y). The volume of each contract comes from WRDS. A day on which the volume is not known stays (12 days).
 - **Of the other days, only those with bad input data are left out**, never a day because its value is
   large. The authors' outlier rule is not used here; it is used in
-  `ftsfr_treasury_sf_basis_bbg`. Four checks (days left out in the whole sample):
+  `basis_bloomberg` in `treasury_sf_basis`. Four checks (days left out in the whole sample):
   1. The bond market was closed (June 11, 2004; 3 days).
   2. Placeholder price after a roll (7 days): the price has been exactly that of the front contract since the roll.
   3. First price after a roll that the next one corrects by more than 40 bps of
@@ -175,10 +183,8 @@ $$
   The day stays, with the best of the other bonds.
 - Each value uses only that day's data; there is no smoothing. Apart from check 3,
   whether a day is kept is known on that day.
-- The 10Y is 100-270 bps below zero for some days after most rolls of 2022-2023.
-  These values are real (see the replication notes).
 - Files built before December 2026 used CRSP bond prices and a 5-day centered
-  median. The changelog says why this changed and by how much.
+  median. The changelog says why this changed and by how much. Files until December 29, 2026 had issued bonds only.
 
 ### Series
 
@@ -222,122 +228,9 @@ consistent with the deliverable baskets.
 - LSEG Datastream/WRDS: `tr_ds_fut`, volume and open interest of each futures contract
 """
 
-[dataframes.ftsfr_treasury_sf_basis_bbg]
-name = "ftsfr_treasury_sf_basis_bbg"
-description = "Daily Treasury cash-futures basis (Bloomberg implied repo minus OIS) for 5 tenors"
-sources = [
-    "Bloomberg Treasury futures",
-    "Bloomberg USD OIS",
-    "LSEG Datastream futures volume (WRDS)",
-]
-providers = [
-    "Bloomberg",
-    "LSEG/WRDS",
-]
-contact_required = [
-    "no",
-    "no",
-]
-pre_approved = [
-    "No",
-    "No",
-]
-provider_links = [
-    "https://bloomberg.com",
-    "https://wrds-www.wharton.upenn.edu",
-]
-tags = [
-    "Treasury futures",
-    "implied repo",
-    "basis trade",
-    "Bloomberg",
-    "fixed income",
-]
-access_types = [
-    "Bloomberg Terminal",
-    "WRDS subscription",
-]
-license = "Bloomberg; LSEG"
-restrictions = "No"
-pull_method = "Pulled from Bloomberg via xbbg; futures volume pulled from LSEG Datastream via WRDS"
-path = "./_data/ftsfr_treasury_sf_basis_bbg.parquet"
-date_col = "ds"
-docs = """
-## Treasury Cash-Futures Basis (Bloomberg Implied Repo)
-
-Daily Treasury cash-futures basis in basis points, using Bloomberg's own
-implied repo field and the cleaning rule of Siriwardane, Sunderam, and Wallen. It
-shows how close we get to the paper with its own method. Our main series is
-`ftsfr_treasury_sf_basis`; the replication notes list each difference and the reason.
-
-### Columns
-
-| Column | Description |
-|--------|-------------|
-| unique_id | Tenor identifier (Treasury_SF_2Y, ..., Treasury_SF_30Y) |
-| ds | Date |
-| y | Basis spread in basis points |
-
-### Methodology
-
-For each tenor, using the first-deferred generic futures contract:
-
-$$
-y = \\left( \\text{FUT\\_IMPLIED\\_REPO\\_RT} - \\text{OIS}(TTM) \\right)
-\\times 100
-$$
-
-- `FUT_IMPLIED_REPO_RT` is Bloomberg's cash-and-carry return of the CTD
-  bond, in percent. It assumes delivery on a fixed date (the contract's last
-  delivery day), ignoring the short's delivery timing option.
-- $TTM$ is days from the observation date to the last observed business day
-  of the contract month (for months not over in the data, the last business day
-  by the bond calendar).
-- $\\text{OIS}(TTM)$ is piecewise-linear in days across the 1W, 1M, 3M, 6M,
-  and 1Y USD OIS rates:
-
-$$
-\\text{OIS}(TTM) =
-\\begin{cases}
-\\text{OIS}_{1W} & TTM \\le 7 \\\\
-\\frac{30-TTM}{23}\\,\\text{OIS}_{1W} + \\frac{TTM-7}{23}\\,\\text{OIS}_{1M} & 7 < TTM \\le 30 \\\\
-\\frac{90-TTM}{60}\\,\\text{OIS}_{1M} + \\frac{TTM-30}{60}\\,\\text{OIS}_{3M} & 30 < TTM \\le 90 \\\\
-\\frac{180-TTM}{90}\\,\\text{OIS}_{3M} + \\frac{TTM-90}{90}\\,\\text{OIS}_{6M} & 90 < TTM \\le 180 \\\\
-\\frac{360-TTM}{180}\\,\\text{OIS}_{6M} + \\frac{TTM-180}{180}\\,\\text{OIS}_{1Y} & TTM > 180
-\\end{cases}
-$$
-
-### Cleaning
-
-- Outliers removed with the authors' rule, per tenor: a day is dropped when its
-  distance from the median of the other days within +/- 45 days is at least 10
-  times the mean distance of those days, each measured from its own median. The
-  window reaches 45 days ahead, so whether a day is kept is not known in real
-  time. Several dropped 10Y days of 2022-2023 are not bad ticks, so the main
-  series (`ftsfr_treasury_sf_basis`) does not use this rule.
-- Days on which the deferred contract did not trade are left out, as in the paper, with the volume from
-  WRDS. January 2010 to February 2020 has 2,348, 2,388, 2,475, 2,492, and 1,734 days (2Y to 30Y), against
-  2,347, 2,388, 2,477, 2,494, and 1,734 in the paper's Table 1.
-- Missing days and removed outliers stay missing (files built before December
-  2026 carried the last value forward for up to 5 days).
-- Sample begins 2004-06-23 (Bloomberg implied repo coverage is unreliable
-  before mid-2004).
-
-### Series
-
-Treasury_SF_2Y (TU), Treasury_SF_5Y (FV), Treasury_SF_10Y (TY),
-Treasury_SF_20Y (US), Treasury_SF_30Y (WN)
-
-### Data Source
-
-Bloomberg first-deferred Treasury futures (`FUT_IMPLIED_REPO_RT`,
-`CURRENT_CONTRACT_MONTH_YR`) and USD OIS rates
-(USSO1Z, USSOA, USSOC, USSOF, USSO1); LSEG Datastream (WRDS, `tr_ds_fut`) for the volume of each contract
-"""
-
-[dataframes.treasury_sf_basis_versions]
-name = "treasury_sf_basis_versions"
-description = "Daily Treasury cash-futures basis for 5 tenors, calculated in several ways side by side"
+[dataframes.treasury_sf_basis]
+name = "treasury_sf_basis"
+description = "Daily Treasury cash-futures basis for 5 tenors: the main series, other ways to calculate it, and its inputs"
 sources = [
     "Bloomberg Treasury futures",
     "Bloomberg USD OIS",
@@ -377,118 +270,74 @@ access_types = [
 license = "Bloomberg; CRSP; LSEG"
 restrictions = "No"
 pull_method = "Futures, CTD gross basis, implied repo, and OIS pulled from Bloomberg via xbbg; prices and terms of all notes and bonds pulled from CRSP via WRDS; futures volume pulled from LSEG Datastream via WRDS"
-path = "./_data/treasury_sf_basis_versions.parquet"
-date_col = "ds"
+path = "./_data/treasury_sf_basis.parquet"
+date_col = "date"
 docs = """
 ## Treasury Cash-Futures Basis, Several Ways
 
-There is no single convention for this basis. This file has the common ones side by side, one row per
-day (`ds`) and `tenor` (2Y, 5Y, 10Y, 20Y, 30Y).
+One row per day (`date`) and contract (`tenor`), from December 4, 2001 to May 30, 2025. There is no single convention for this
+basis, so the common versions are side by side. `basis` is the one that we recommend, and the one in `ftsfr_treasury_sf_basis`.
+
+All versions are implied repo minus OIS to the delivery day, in basis points. They are for the first-deferred contract (the second-nearest
+quarterly one), except for the two front contract columns.
 
 | Column | Unit | Description |
 |--------|------|-------------|
-| ds, tenor | | Date and contract (2Y=TU, 5Y=FV, 10Y=TY, 20Y=US, 30Y=WN) |
-| observed | bps | Our main series, equal to `ftsfr_treasury_sf_basis`: the best **issued** bond and delivery day of the first-deferred contract, implied repo minus OIS |
-| with_unissued | bps | The same, but notes that are **not issued yet** count too, if they are better by more than 25 bps |
-| uses_unissued | | True on the days on which `with_unissued` uses such a note |
-| ctd_cusip | | The bond behind `with_unissued`. Empty if it is not issued yet: nobody knew its CUSIP on that day |
-| ctd_maturity | | Maturity of that bond, also for a note that is not issued yet |
-| paper | bps | Bloomberg's implied repo minus OIS, equal to `ftsfr_treasury_sf_basis_bbg` |
-| front_contract | bps | Like `observed`, for the **front** contract until 5 business days before its delivery month, then for the next one |
-| front_net_basis_32nds | 32nds | The net basis of the bond and day behind `front_contract`: price - futures price x factor - carry at OIS. The opposite sign of `front_contract` |
-| front_delivery_month | | Delivery month of the contract behind the two front columns |
+| date | | Trade date |
+| tenor | years | 2 (TU, 2Y note), 5 (FV, 5Y note), 10 (TY, 10Y note), 20 (US, classic bond), 30 (WN, Ultra Bond) |
+| delivery_month | date | First day of the delivery month of the first-deferred contract |
+| **basis** | bps | **The main series.** The best bond and delivery day for the short. Notes that are not issued yet count too, if they are better by more than 25 bps |
+| uses_unissued | true/false | True on the days on which `basis` uses such a note |
+| basis_issued_only | bps | The same with issued bonds only: what an arbitrageur could buy and lock in on that day |
+| basis_bloomberg | bps | The method of Siriwardane, Sunderam, and Wallen: Bloomberg's bond, delivery on the last day |
+| basis_crsp_only | bps | Like `basis_issued_only`, with CRSP bond prices and without any bond field of Bloomberg |
+| basis_front_contract | bps | Like `basis_issued_only`, for the front contract until 5 business days before its delivery month, then for the next one |
+| net_basis_32nds | 32nds of a point | The net basis of the bond and day behind `basis_front_contract`: price - futures price x factor - carry at OIS. It has the opposite sign |
+| implied_repo | bps | Implied repo rate behind `basis` (Act/360) |
+| ois | bps | OIS rate to the delivery day behind `basis`. `basis` = `implied_repo` - `ois` |
+| ctd_cusip | | The bond behind `basis` (8 characters). Empty with an unissued note: nobody knew its CUSIP on that day |
+| delivery_date | date | The best delivery day behind `basis` |
+| futures_price | points | Futures price behind `basis`: `FUT_PX` before August 25, 2008, then `PX_LAST` |
+| volume | contracts | Contracts of `delivery_month` traded on that day. 0: no trade. Empty: not known (13 rows) |
 
-A missing value means that this version has no value for that day, not zero.
+An empty value means that this version has no value on that day, not zero. The five columns from `implied_repo` to `futures_price` are
+filled where `basis` is. The files start at different times: `basis_crsp_only` on December 4, 2001, the others
+in March 2004 (`basis_bloomberg`: June 23, 2004). The 30Y starts in January 2010.
 
 ### Which one to use
 
-- `observed` is what an arbitrageur could buy and lock in on that day.
-- `with_unissued` is better for the level of the basis. A futures price already reflects a cheap note that will be
-  issued before delivery; without it the basis looks up to 268 bps too low until the issue day. It is an estimate. **The 2Y in
-  2004 and 2005 uses an unissued note on 97% of the days** (the median basis is -44 and -45 bps, and
-  -152 and -142 bps in `observed`).
-- `front_contract` is the contract that most people trade. It is noisy near the roll and has issued bonds only.
-- `front_net_basis_32nds` is how traders quote it. It is not comparable over time, because the same rate is worth more with more days left.
+- **`basis`** for the level and the history. It is an estimate on the days with `uses_unissued`: 365 days of the 2Y, most of them in 2004 and
+  2005, and 220 days of the 10Y.
+- **`basis_issued_only`** for what could be traded. It is up to 268 bps too low as a measure of the basis while the futures price already
+  reflects a note that is not issued yet.
+- **`basis_bloomberg`** to compare with the paper. It is within 0.2 bps of the authors' own series on every common day. It is too low when early delivery is
+  better, as in 2022-2024.
+- **`basis_crsp_only`** as a second opinion on averages. It is too noisy for single days from August 25, 2008 on: the median distance from
+  `basis_issued_only` is 4, 8, 12, 23, and 35 bps (2Y to 30Y).
+- **`basis_front_contract`** for the contract that most people trade. It is noisy near the roll and has issued bonds only.
+- **`net_basis_32nds`** is how traders quote it. It is not comparable over time, because the same rate is worth more with more days left.
+
+### Cleaning
+
+- Days on which the contract did not trade are empty in all versions of the first-deferred contract.
+- `basis_bloomberg` leaves out outliers with the authors' rule. `basis`, `basis_issued_only`, and `basis_crsp_only` leave out days with a wrong
+  futures price, never a day because its value is large.
+- `basis_crsp_only` has no check of the CRSP prices.
 
 ### Notes that are not issued yet
 
 The Treasury sells 2-, 5- and 7-year notes every month and 10-year notes every quarter. The next ones follow from
 the pattern so far. The yield is on a line between the last 2-, 3-, 5-, 7-, and 10-year notes of that day, moved by the gap
-between Bloomberg and CRSP, and the coupon is that yield rounded down to 1/8. **Nothing comes from a later day.** Such a note is used on
-365 days of the 2Y and 220 days of the 10Y, and never in the other contracts (the 20Y and 30Y are not tried).
+between Bloomberg and CRSP, and the coupon is that yield rounded down to 1/8. **Nothing comes from a later day.** The 5Y never
+needs such a note, and the 20Y and 30Y are not tried.
 
 The best of several estimates is a bit too high: the 10Y basis falls by about 10 bps when the note is issued. The limit of
 25 bps was chosen with this data; the replication notes show 15 and 40. No version is adjusted for the value of the delivery options.
 """
 
-[dataframes.treasury_sf_basis_crsp]
-name = "treasury_sf_basis_crsp"
-description = "Daily Treasury cash-futures basis from futures prices and CRSP bond prices only, to compare, from December 2001"
-sources = [
-    "Bloomberg Treasury futures",
-    "Bloomberg USD OIS",
-    "CRSP Daily Treasury (WRDS)",
-    "LSEG Datastream futures volume (WRDS)",
-]
-providers = [
-    "Bloomberg",
-    "CRSP/WRDS",
-    "LSEG/WRDS",
-]
-contact_required = [
-    "no",
-    "no",
-    "no",
-]
-pre_approved = [
-    "No",
-    "No",
-    "No",
-]
-provider_links = [
-    "https://bloomberg.com",
-    "https://wrds-www.wharton.upenn.edu",
-    "https://wrds-www.wharton.upenn.edu",
-]
-tags = [
-    "Treasury futures",
-    "implied repo",
-    "basis trade",
-    "fixed income",
-]
-access_types = [
-    "Bloomberg Terminal",
-    "WRDS subscription",
-]
-license = "Bloomberg; CRSP; LSEG"
-restrictions = "No"
-pull_method = "Futures prices and OIS pulled from Bloomberg via xbbg; prices and terms of all notes and bonds pulled from CRSP via WRDS; futures volume pulled from LSEG Datastream via WRDS"
-path = "./_data/treasury_sf_basis_crsp.parquet"
-date_col = "ds"
-docs = """
-## Treasury Cash-Futures Basis (CRSP Bond Prices)
-
-A second route to `ftsfr_treasury_sf_basis`, to compare: the same method (best bond and best
-delivery date for the short), without any bond field of Bloomberg. The basket and the conversion
-factors follow from the rules of the exchange, and the bond prices are CRSP mid prices.
-
-| Column | Description |
-|--------|-------------|
-| unique_id | Tenor identifier (Treasury_SF_2Y, ..., Treasury_SF_30Y) |
-| ds | Date |
-| y | Basis spread in basis points |
-
-- **It starts on December 4, 2001**, with the OIS curve. The main series starts in March 2004.
-- **It is noisy from August 25, 2008 on.** CRSP and Bloomberg's futures price are of different
-  times of the day. The median distance from the main series is 4, 9, 13, 23, and 35 bps
-  (2Y to 30Y), and before that day 2 to 3 bps. Use it for averages, not for single days.
-- CRSP prices are not checked, so a single wrong price can give a value that is too high.
-- Days without a trade in the contract and days on which the main method finds a wrong futures price are left out.
-"""
-
 [charts.treasury_sf_basis]
-name = "Treasury Cash-Futures Basis (Delivery-Adjusted)"
-description = "Basis by tenor using the delivery-timing-adjusted implied repo (corrected method)"
+name = "Treasury Cash-Futures Basis"
+description = "Basis by tenor, with the best bond and delivery day (main series)"
 depends_on = ["dataframe/ftsfr_treasury_sf_basis"]
 path = "./_output/treasury_sf_basis.html"
 tags = [
@@ -499,7 +348,7 @@ tags = [
     "fixed income",
 ]
 docs = """
-## Treasury Cash-Futures Basis (Delivery-Adjusted)
+## Treasury Cash-Futures Basis
 
 Time series of the Treasury cash-futures basis by tenor (2Y, 5Y, 10Y, 20Y, 30Y),
 computed as the implied repo rate of the best bond and delivery date minus the OIS rate
@@ -512,19 +361,17 @@ interpolated to the holding period, in basis points.
   long futures) earns a premium. Persistent deviations reflect dealer
   balance-sheet costs and segmented funding markets.
 - Basis > 0: the cash-and-carry trade earns more than OIS.
-- Funding stress moves the basis (e.g., March 2020). Isolated one-day spikes,
-  mostly in the 30Y, are often days on which the deferred contract did not
-  trade.
+- Funding stress moves the basis (e.g., March 2020). In the 30Y, single days with few trades stand out.
 
 The delivery-adjusted implied repo maximizes the cash-and-carry return over
-all bonds that can be delivered and over candidate delivery dates, as the futures
+all bonds that can be delivered, also notes that are not issued yet, and over candidate delivery dates, as the futures
 short would choose them.
 """
 
 [charts.treasury_sf_basis_bbg]
 name = "Treasury Cash-Futures Basis (Bloomberg Implied Repo)"
-description = "Basis by tenor using Bloomberg's FUT_IMPLIED_REPO_RT (old method)"
-depends_on = ["dataframe/ftsfr_treasury_sf_basis_bbg"]
+description = "Basis by tenor using Bloomberg's FUT_IMPLIED_REPO_RT (the paper's method)"
+depends_on = ["dataframe/treasury_sf_basis"]
 path = "./_output/treasury_sf_basis_bbg.html"
 tags = [
     "Treasury futures",
@@ -554,8 +401,8 @@ series.
 
 [charts.treasury_sf_basis_comparison]
 name = "Treasury Cash-Futures Basis: Method Comparison"
-description = "Delivery-adjusted vs Bloomberg-method basis, one panel per tenor"
-depends_on = ["dataframe/ftsfr_treasury_sf_basis"]
+description = "The main series vs the paper's method (Bloomberg's implied repo), one panel per tenor"
+depends_on = ["dataframe/treasury_sf_basis"]
 path = "./_output/treasury_sf_basis_comparison.html"
 tags = [
     "Treasury futures",
@@ -565,15 +412,16 @@ tags = [
     "fixed income",
 ]
 docs = """
-## Method Comparison: Delivery-Adjusted vs Bloomberg Implied Repo
+## Method Comparison: Main Series vs Bloomberg Implied Repo
 
-Overlay of the two basis constructions, one panel per tenor. The implied repo
-of the delivery-adjusted method is never below that of Bloomberg's bond for last-day
+Overlay of `basis` and `basis_bloomberg` in `treasury_sf_basis`, one panel per tenor. The implied repo
+of the main series is never below that of Bloomberg's bond for last-day
 delivery, which is what Bloomberg reports (except in the 5Y in the first quarter of 2007, when
-that bond could not be delivered). The increase averages 11.7, 4.4,
+that bond could not be delivered). With issued bonds only, the increase averages 11.7, 4.4,
 3.7, 1.2, and 1.6 bps for the 2Y, 5Y, 10Y, 20Y, and 30Y. It averages less than 1 bp in
-2008-2017 and is largest when carry is negative (2006-2007 and 2022-2024). The
-two published *basis* series can still differ in either direction, by up to
+2008-2017 and is largest when carry is negative (2006-2007 and 2022-2024). Notes that
+are not issued yet add up to 193 (2Y) and 268 bps (10Y) on single days, mostly in the 2Y of 2004 and 2005. The
+two *basis* series can still differ in either direction, by up to
 10 bps downward: early delivery also shortens the OIS horizon, and when the OIS
 curve is inverted the shorter rate is higher. The interpolation grids differ
 slightly as well.

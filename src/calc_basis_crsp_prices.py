@@ -5,7 +5,7 @@ The method of ``calc_basis_delivery_adjusted.py`` (best bond and best delivery d
 the bond prices are plain CRSP mid prices and Bloomberg gives only the futures prices:
 no cheapest-to-deliver bond, no conversion factor, no gross basis. So this series
 
-- is a second route to the main one, and
+- is a second route to the one with issued bonds only, and
 - starts in December 2001 with the OIS curve. Bloomberg's bond fields start in 2004.
 
 It is much noisier: CRSP and the futures market quote at different times of the day, and
@@ -13,7 +13,7 @@ It is much noisier: CRSP and the futures market quote at different times of the 
 the search for the best bond. Use it for averages, not for single days.
 
 Output (saved under DATA_DIR):
-- ``treasury_sf_basis_crsp.parquet``: columns unique_id, ds, y (bps)
+- ``basis_treas_sf_crsp.parquet``: basis by tenor (bps, wide format)
 """
 
 from __future__ import annotations
@@ -27,7 +27,7 @@ from deliverable_bonds import deliverable_bonds, load_bonds
 from settings import config
 
 DATA_DIR = Path(config("DATA_DIR"))
-OUTPUT_FILE = "treasury_sf_basis_crsp.parquet"
+OUTPUT_FILE = "basis_treas_sf_crsp.parquet"
 
 
 def calc_choices(data_dir: Path = DATA_DIR) -> pd.DataFrame:
@@ -60,12 +60,10 @@ def calc_basis(data_dir: Path = DATA_DIR) -> pd.DataFrame:
 
 def main():
     basis = calc_basis(DATA_DIR)
-    basis.index.name = "ds"
-    out = basis.rename(columns=lambda tenor: f"Treasury_SF_{tenor}")
-    out = out.melt(ignore_index=False, var_name="unique_id", value_name="y").dropna()
-    out = out.reset_index()[["unique_id", "ds", "y"]].sort_values(["unique_id", "ds"])
+    basis.index.name = "Date"
+    out = basis.rename(columns=lambda tenor: f"Treasury_SF_{tenor}").dropna(how="all").reset_index()
     out.to_parquet(DATA_DIR / OUTPUT_FILE, index=False)
-    print(f">> Saved {OUTPUT_FILE} ({len(out):,} rows, from {out['ds'].min():%Y-%m-%d})")
+    print(f">> Saved {OUTPUT_FILE} ({len(out):,} rows, from {out['Date'].min():%Y-%m-%d})")
 
 
 if __name__ == "__main__":

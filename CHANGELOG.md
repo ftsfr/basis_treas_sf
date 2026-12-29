@@ -2,6 +2,45 @@
 
 ## December 29, 2026
 
+**Two files instead of four, and a new main series.** `ftsfr_treasury_sf_basis` now counts notes that are not issued yet, if they are better
+than all issued bonds by more than 25 bps. The futures price already reflects such a note, so without it the basis was far too low
+until the issue day. 585 values change, all of them up; the days are the same.
+
+| | 2Y | 5Y | 10Y | 20Y | 30Y |
+|---|---|---|---|---|---|
+| Days that change | 365 | 0 | 220 | 0 | 0 |
+| Median basis 2004 (bps), before | -151.6 | -54.9 | -63.6 | -80.6 | – |
+| Median basis 2004 (bps), now | -44.0 | -54.9 | -63.6 | -80.6 | – |
+| Median basis 2005 (bps), before | -142.0 | -52.0 | -85.0 | -25.6 | – |
+| Median basis 2005 (bps), now | -45.1 | -52.0 | -85.0 | -25.6 | – |
+| Median basis 2024 (bps), before | 9.9 | 12.9 | 11.7 | -31.1 | -51.3 |
+| Median basis 2024 (bps), now | 9.9 | 12.9 | 13.8 | -31.1 | -51.3 |
+| Mean absolute basis (bps), whole sample, before | 28.1 | 24.1 | 36.2 | 28.0 | 30.9 |
+| Mean absolute basis (bps), whole sample, now | 20.9 | 24.1 | 34.7 | 28.0 | 30.9 |
+| Mean absolute basis (bps), January 2010 to February 2020, before | 14.1 | 12.6 | 18.8 | 16.6 | 10.6 |
+| Mean absolute basis (bps), January 2010 to February 2020, now | 14.1 | 12.6 | 18.2 | 16.6 | 10.6 |
+
+All versions are now in one file, `treasury_sf_basis.parquet`, with one row per `date` and `tenor` (2, 5, 10, 20, 30):
+
+| Where the values were | Where they are now |
+|---|---|
+| `ftsfr_treasury_sf_basis_bbg.parquet`, **published until now** | Column `basis_bloomberg` (without the days without a trade, see below) |
+| `ftsfr_treasury_sf_basis.parquet` before this change | Column `basis_issued_only` |
+| `treasury_sf_basis_crsp.parquet`, never published | Column `basis_crsp_only` |
+| `treasury_sf_basis_versions.parquet`, never published | `with_unissued` is `basis`, `observed` is `basis_issued_only`, `paper` is `basis_bloomberg`, `front_contract` is `basis_front_contract`, `front_net_basis_32nds` is `net_basis_32nds` |
+
+To get the old Bloomberg file:
+
+```python
+df = pd.read_parquet("_data/treasury_sf_basis.parquet").dropna(subset=["basis_bloomberg"])
+df["unique_id"] = "Treasury_SF_" + df["tenor"].astype(str) + "Y"
+df = df.rename(columns={"date": "ds", "basis_bloomberg": "y"})[["unique_id", "ds", "y"]]
+```
+
+- All numbers of the four files are in the new one, unchanged. Of the versions file, the columns `ctd_maturity` and `front_delivery_month` are gone.
+- The CRSP file is now the new pull, to November 30, 2026. All results are the same as with the stand-in.
+- The other files in `_data/` are working files.
+
 **Days without a trade are left out, as in the paper** (both published series). The volume of each contract comes from WRDS
 (`src/pull_wrds_treasury_futures.py`), because our Bloomberg files do not have it. No value that is in both files changes.
 See "The volume filter" in the replication notes.
@@ -61,8 +100,8 @@ day" in the replication notes.
 - 5Y on February 28, 2008 and 30Y on May 10, 2019 are back, with the right bond. Two days of the 20Y are now out
   (May 14, 2004 and January 16, 2008). The file still has 23,756 rows.
 - The CRSP pull now takes all notes and bonds: `crsp_treasury_notes_bonds.parquet` replaces
-  `crsp_treasury_ctd.parquet`. The new query was run on December 29, 2026 and gives the same rows as the
-  file used here; the script itself has not been run by `doit` yet. For the bonds that were in the old file, all prices are equal.
+  `crsp_treasury_ctd.parquet`. The new query was run on December 29, 2026; the
+  script itself has not been run by `doit` yet. For the bonds that were in the old file, all prices are equal.
 - New files: `bond_and_delivery_day.parquet` (the bond and date of each day) and
   `treasury_sf_basis_crsp.parquet` (the basis without Bloomberg's bond fields, from December 2001, to compare).
 

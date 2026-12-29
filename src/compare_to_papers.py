@@ -2,7 +2,8 @@
 Compare the basis with table 1 of Siriwardane, Sunderam, and Wallen (2025).
 
 Writes _output/table_1.csv: statistics of the absolute basis, January 2010 to February
-2020, for the paper and for each of our two methods.
+2020, for the paper, for its method with our data, and for our series with and without the
+notes that are not issued yet.
 
 Like the authors, we drop the days on which the contract did not trade. With the authors'
 own series (see data_manual/README.md) the file also has our numbers on their days.
@@ -13,6 +14,7 @@ from pathlib import Path
 
 import pandas as pd
 
+from calc_basis_versions import load_basis
 from settings import config
 
 DATA_DIR = Path(config("DATA_DIR"))
@@ -39,13 +41,6 @@ TABLE_1 = pd.DataFrame(
     },
     index=TENORS,
 )
-
-
-def load_basis(name, data_dir=DATA_DIR):
-    """A published file as a table: days in rows, tenors in columns."""
-    df = pd.read_parquet(Path(data_dir) / f"{name}.parquet")
-    wide = df.pivot(index="ds", columns="unique_id", values="y")
-    return wide[[f"Treasury_SF_{t}" for t in TENORS]].set_axis(TENORS, axis=1)
 
 
 def load_reference(path=REFERENCE):
@@ -77,12 +72,12 @@ def table_1(basis):
 def main():
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     pd.options.display.width = 200
-    bloomberg = load_basis("ftsfr_treasury_sf_basis_bbg")
-    adjusted = load_basis("ftsfr_treasury_sf_basis")
+    bloomberg = load_basis("basis_bloomberg", DATA_DIR)
     tables = {
         "paper": TABLE_1,
         "Bloomberg method": table_1(bloomberg),
-        "best delivery date": table_1(adjusted),
+        "issued bonds only": table_1(load_basis("basis_issued_only", DATA_DIR)),
+        "main series": table_1(load_basis("basis", DATA_DIR)),
     }
     reference = load_reference()
     if reference is not None:

@@ -1,5 +1,5 @@
 """
-The other ways to calculate the basis (``calc_basis_versions.py``).
+The main series and the other ways to calculate the basis (``calc_basis_versions.py``).
 
 Made-up notes and contracts with known answers first, then the data. Two things matter
 most: a note that is not issued yet must not bring in anything from a later day, and it
@@ -10,8 +10,10 @@ import numpy as np
 import pandas as pd
 import pytest
 
+import calc_basis_bloomberg
 import calc_basis_delivery_adjusted as adjusted
 from calc_basis_versions import (
+    COLUMNS,
     MIN_GAIN,
     add_spread,
     add_unissued,
@@ -21,7 +23,9 @@ from calc_basis_versions import (
     unissued_candidates,
     upcoming_notes,
 )
-from compare_to_papers import TENORS
+from conftest import DATA_DIR
+from create_ftsfr_datasets import to_ftsfr_long
+from format_bbg_basis_treas_sf import load_ois
 
 DAY = pd.Timestamp("2023-08-10")
 
@@ -174,17 +178,37 @@ def test_a_low_yield_has_a_coupon_of_one_eighth():
 def test_only_a_clear_gain_counts():
     days = pd.date_range("2023-08-07", periods=4)
     index = pd.MultiIndex.from_product([days, ["2Y"]], names=["Date", "tenor"])
-    known = pd.Timestamp("2025-09-30")
-    observed = pd.DataFrame({"spread": -20.0, "cusip": "OLD", "maturity": known}, index=index)
-    note = pd.Timestamp("2025-10-31")
-    gains = [MIN_GAIN, MIN_GAIN + 0.1, -50]
-    unissued = pd.DataFrame({"spread": -20 + np.array(gains), "maturity": note}, index=index[:3])
+    first, last = pd.Timestamp("2023-12-01"), pd.Timestamp("2024-01-03")
+
+    def choice(spread, delivery, days):
+        columns = {"implied_repo_bps": 500 + spread, "ois": 500.0, "futures_price": 101.5}
+        return pd.DataFrame({"spread": spread, "optimal_delivery_date": delivery, **columns}, days)
+
+    observed = choice(-20.0, last, index).assign(cusip="OLD")
+    unissued = choice(-20 + np.array([MIN_GAIN, MIN_GAIN + 0.1, -50]), first, index[:3])
     out = add_unissued(observed, unissued)
     assert out["uses_unissued"].tolist() == [False, True, False, False]
-    assert out["with_unissued"].tolist() == pytest.approx([-20, MIN_GAIN - 19.9, -20, -20])
+    assert out["basis"].tolist() == pytest.approx([-20, MIN_GAIN - 19.9, -20, -20])
     # Nobody knows the CUSIP of a note before its announcement
     assert out["ctd_cusip"].isna().tolist() == [False, True, False, False]
-    assert out["ctd_maturity"].tolist() == [known, note, known, known]
+    # All inputs are those of the same bond
+    assert out["delivery_date"].tolist() == [last, first, last, last]
+    assert (out["implied_repo"] - out["ois"]).tolist() == pytest.approx(out["basis"].tolist())
+
+
+def test_the_ftsfr_file_takes_the_main_series():
+    df = pd.DataFrame(
+        {
+            "date": pd.to_datetime(["2023-08-08", "2023-08-07", "2023-08-07"]),
+            "tenor": [2, 2, 30],
+            "basis": [1.0, np.nan, 3.0],
+            "basis_issued_only": [-9.0, -9.0, -9.0],
+        }
+    )
+    out = to_ftsfr_long(df)
+    assert list(out.columns) == ["unique_id", "ds", "y"]
+    assert out["unique_id"].tolist() == ["Treasury_SF_2Y", "Treasury_SF_30Y"]
+    assert out["y"].tolist() == [1.0, 3.0] and out["ds"][0] == pd.Timestamp("2023-08-08")
 
 
 # --- The front contract and the net basis -------------------------------------------------
@@ -256,53 +280,115 @@ def test_net_basis_by_hand(tmp_path):
 
 @pytest.fixture(scope="module")
 def versions(data):
-    return pd.read_parquet(data("treasury_sf_basis_versions.parquet"))
+    return pd.read_parquet(data("treasury_sf_basis.parquet"))
 
 
-@pytest.mark.parametrize(
-    "column, file", [("observed", "ftsfr_treasury_sf_basis"), ("paper", "ftsfr_treasury_sf_basis_bbg")]
-)
-def test_two_columns_are_the_published_files(data, versions, column, file):
-    published = pd.read_parquet(data(f"{file}.parquet"))
-    ours = versions.dropna(subset=[column])
-    ours = pd.Series(ours[column].to_numpy(), ["Treasury_SF_" + ours["tenor"], ours["ds"]])
-    published = published.set_index(["unique_id", "ds"])["y"]
+def test_the_ftsfr_file_is_the_main_series(data, versions):
+    """The same days and the same values, to the last digit."""
+    published = pd.read_parquet(data("ftsfr_treasury_sf_basis.parquet"))
+    ours = versions.dropna(subset=["basis"])
+    names = "Treasury_SF_" + ours["tenor"].astype(str) + "Y"
+    ours = pd.Series(ours["basis"].to_numpy(), [names, ours["date"]]).sort_index()
+    published = published.set_index(["unique_id", "ds"])["y"].sort_index()
     assert len(ours) == len(published)
-    assert (ours.sort_index() == published.sort_index()).all()
+    assert (ours.index == published.index).all() and (ours == published).all()
+
+
+# The file ftsfr_treasury_sf_basis_bbg.parquet as it was published until December 2026, with
+# the days on which the contract did not trade. By tenor: days, sum of the values, sum of
+# their squares, and sum of value times days since 2000
+OLD_BLOOMBERG_FILE = {
+    2: (5235, -154649.16212222, 17275948.03774270, -614384939.57874441),
+    5: (5231, -73384.86695556, 10116139.04662105, -200343891.35493886),
+    10: (5220, -144419.91326667, 17731714.30690834, -472102559.50004447),
+    20: (5233, -121748.63420000, 8574856.84175775, -677228830.12867212),
+    30: (3835, -72733.54645000, 14151553.36662242, -640259096.98891664),
+}
+
+
+def test_the_bloomberg_column_is_the_old_file_without_the_days_without_a_trade(data, versions):
+    """The column has the values of the file ftsfr_treasury_sf_basis_bbg, which is gone."""
+    futures = pd.read_parquet(data("treasury_df.parquet"))
+    futures = futures[futures["Date"] <= "2025-05-30"]
+    # With an unknown volume no day goes
+    inputs = [load_ois(DATA_DIR), pd.read_parquet(data("last_day.parquet"))]
+    old = calc_basis_bloomberg.calc_treasury_bbg(futures.assign(Vol_2=np.nan), *inputs)
+    old = old.set_index("Date").rename(columns=lambda c: int(c[len("Treasury_SF_") : -1]))
+    old.columns.name = "tenor"
+    old = old.stack().dropna()
+    for tenor, known in OLD_BLOOMBERG_FILE.items():
+        one = old.xs(tenor, level="tenor")
+        days = (one.index - pd.Timestamp("2000-01-01")).days
+        found = [len(one), one.sum(), (one**2).sum(), (one * days).sum()]
+        assert found == pytest.approx(known, rel=1e-9), tenor
+
+    new = versions.set_index(["date", "tenor"])["basis_bloomberg"].dropna().sort_index()
+    new = new.loc[:"2025-05-30"]
+    assert new.index.isin(old.index).all()
+    assert (new == old.reindex(new.index)).all()
+    volume = futures.set_index(["Date", "Tenor"])["Vol_2"].rename_axis(["date", "tenor"])
+    gone = old.index.difference(new.index)
+    assert len(gone) == 2444 and (volume.reindex(gone) == 0).all()
 
 
 def test_one_row_per_day_and_tenor(versions):
-    assert not versions.duplicated(["ds", "tenor"]).any()
-    assert versions["tenor"].unique().tolist() == TENORS
-    values = versions[["observed", "paper", "front_contract"]]
-    assert values.notna().any(axis=1).all()
+    assert list(versions.columns) == COLUMNS
+    assert not versions.duplicated(["date", "tenor"]).any()
+    assert versions["tenor"].unique().tolist() == [2, 5, 10, 20, 30]
+    values = versions[[c for c in COLUMNS if c.startswith("basis")]]
+    assert values.notna().any(axis=1).all() and (values.count() > 20_000).all()
+    assert versions["delivery_month"].notna().all()
+    left = (versions["delivery_month"] - versions["date"]).dt.days
+    assert left.between(55, 185).all()
+
+
+def test_a_user_can_follow_a_number(versions, choice):
+    """The basis is the implied repo minus OIS, and the inputs are there on the same days."""
+    has = versions["basis"].notna()
+    assert ((versions["implied_repo"] - versions["ois"] - versions["basis"])[has] == 0).all()
+    for column in ["implied_repo", "ois", "delivery_date", "futures_price", "basis_issued_only"]:
+        assert versions[column].notna().equals(has), column
+    assert versions["ctd_cusip"].notna().equals(has & ~versions["uses_unissued"])
+    assert not versions[~has]["uses_unissued"].any()
+    # Never a day without a trade
+    assert (versions[has]["volume"] != 0).all() and versions[has]["volume"].isna().sum() < 15
+    days = versions[has].assign(tenor=versions["tenor"].astype(str) + "Y").set_index(["tenor", "date"])
+    same = choice.reindex(days.index)
+    assert (days["futures_price"] == same["futures_price"]).all()
+    assert (days["delivery_month"] == same["delivery_month"]).all()
+    issued = ~days["uses_unissued"]
+    assert (days["ctd_cusip"] == same["cusip"])[issued].all()
+    assert (days["delivery_date"] == same["optimal_delivery_date"])[issued].all()
+    late = (days["delivery_date"] - days["delivery_month"]).dt.days
+    assert late.between(0, 36).all()
 
 
 def test_unissued_notes_only_raise_the_basis_and_only_where_they_say_so(versions):
     used = versions["uses_unissued"]
-    assert versions[~used]["with_unissued"].equals(versions[~used]["observed"])
-    assert (versions[used]["with_unissued"] - versions[used]["observed"] > MIN_GAIN).all()
-    assert set(versions[used]["tenor"]) == {"2Y", "10Y"}
-    assert versions[used]["ctd_cusip"].isna().all()
-    named = versions[~used & versions["observed"].notna()]
-    assert named["ctd_cusip"].notna().all()
-    assert versions["ctd_maturity"].notna().equals(versions["observed"].notna())
+    assert versions[~used]["basis"].equals(versions[~used]["basis_issued_only"].rename("basis"))
+    assert (versions[used]["basis"] - versions[used]["basis_issued_only"] > MIN_GAIN).all()
+    assert set(versions[used]["tenor"]) == {2, 10}
 
 
 @pytest.fixture(scope="module")
 def both_contracts(versions, choice):
-    """The versions with ``contract``, the delivery month of the main series."""
-    more = choice[["delivery_month", "cusip"]].set_axis(["contract", "issued_bond"], axis=1)
-    df = versions.dropna(subset=["observed"]).set_index(["tenor", "ds"])
-    return df.join(more.rename_axis(["tenor", "ds"])).reset_index()
+    """The days of the main series with ``issued_bond``, the best bond that is issued."""
+    df = versions.dropna(subset=["basis"]).copy()
+    df["tenor"] = df["tenor"].astype(str) + "Y"
+    bond = choice["cusip"].rename("issued_bond").rename_axis(["tenor", "date"])
+    return df.set_index(["tenor", "date"]).join(bond).reset_index()
+
+
+def _front_month(df):
+    return df["date"].map(front_delivery_month(pd.DatetimeIndex(df["date"].unique())))
 
 
 def test_the_two_year_contract_of_2004_and_2005_is_priced_from_a_future_note(both_contracts):
     """On nearly every day."""
-    early = both_contracts[both_contracts["ds"].dt.year.isin([2004, 2005])]
+    early = both_contracts[both_contracts["date"].dt.year.isin([2004, 2005])]
     early = early[early["tenor"] == "2Y"]
     assert early["uses_unissued"].mean() > 0.95
-    assert early["observed"].median() < -140 and early["with_unissued"].median() > -50
+    assert early["basis_issued_only"].median() < -140 and early["basis"].median() > -50
 
 
 @pytest.mark.parametrize("tenor", ["2Y", "10Y"])
@@ -310,10 +396,10 @@ def test_with_the_unissued_note_the_basis_is_closer_to_the_nearer_contract(both_
     """The nearer contract has another basket and does not need that note, so it is a second
     opinion on the level of the basis."""
     df = both_contracts[both_contracts["uses_unissued"] & (both_contracts["tenor"] == tenor)]
-    df = df[df["front_delivery_month"] < df["contract"]]
+    df = df[_front_month(df) < df["delivery_month"]]
     assert len(df) > 100
-    distance = df[["observed", "with_unissued"]].sub(df["front_contract"], axis=0).median()
-    assert distance["observed"] < -35 and abs(distance["with_unissued"]) < 20
+    distance = df[["basis_issued_only", "basis"]].sub(df["basis_front_contract"], axis=0).median()
+    assert distance["basis_issued_only"] < -35 and abs(distance["basis"]) < 20
 
 
 def test_the_basis_jumps_less_when_a_new_note_becomes_the_cheapest(versions, both_contracts, real_bonds):
@@ -323,33 +409,39 @@ def test_the_basis_jumps_less_when_a_new_note_becomes_the_cheapest(versions, bot
     """
     issued = real_bonds.drop_duplicates("cusip").set_index("cusip")["issued"]
     # After the roll, the contract goes on in the column of the front contract
-    front = versions.dropna(subset=["front_contract"])
-    later = front[["tenor", "ds"]].assign(
-        contract=front["front_delivery_month"], value=front["front_contract"]
+    front = versions.dropna(subset=["basis_front_contract"])
+    later = pd.DataFrame(
+        {
+            "tenor": front["tenor"].astype(str) + "Y",
+            "date": front["date"],
+            "delivery_month": _front_month(front),
+            "value": front["basis_front_contract"],
+        }
     )
-    life = pd.concat([both_contracts.assign(value=both_contracts["observed"])[later.columns], later])
-    life = life.drop_duplicates(["tenor", "contract", "ds"]).sort_values("ds")
+    first = both_contracts.assign(value=both_contracts["basis_issued_only"])[later.columns]
+    life = pd.concat([first, later])
+    life = life.drop_duplicates(["tenor", "delivery_month", "date"]).sort_values("date")
     jumps = []
-    for (tenor, contract), one in both_contracts.groupby(["tenor", "contract"]):
-        one = one.sort_values("ds").reset_index(drop=True)
-        same = life[(life["tenor"] == tenor) & (life["contract"] == contract)]
-        bond, before = one["issued_bond"], one["ds"].shift()
+    for (tenor, contract), one in both_contracts.groupby(["tenor", "delivery_month"]):
+        one = one.sort_values("date").reset_index(drop=True)
+        same = life[(life["tenor"] == tenor) & (life["delivery_month"] == contract)]
+        bond, before = one["issued_bond"], one["date"].shift()
         for i in np.flatnonzero((bond != bond.shift()) & (bond.map(issued) > before)):
-            after = same[same["ds"] >= one["ds"][i]].head(3)["value"]
+            after = same[same["date"] >= one["date"][i]].head(3)["value"]
             if i >= 3 and len(after) == 3:
                 three = one.loc[i - 3 : i - 1]
-                change = after.median() - three[["observed", "with_unissued"]].median()
+                change = after.median() - three[["basis_issued_only", "basis"]].median()
                 jumps.append([tenor, three["uses_unissued"].any(), *change])
-    jumps = pd.DataFrame(jumps, columns=["tenor", "used", "observed", "with_unissued"])
+    jumps = pd.DataFrame(jumps, columns=["tenor", "used", "issued_only", "main"])
     jumps = jumps.set_index("tenor")
     assert (jumps.groupby("tenor").size()[["2Y", "10Y"]] >= [15, 45]).all()
-    size = jumps[["observed", "with_unissued"]].abs().groupby("tenor").median()
-    assert size.loc["10Y", "with_unissued"] < 0.6 * size.loc["10Y", "observed"], size
-    assert size.loc["2Y", "with_unissued"] < 0.4 * size.loc["2Y", "observed"], size
+    size = jumps[["issued_only", "main"]].abs().groupby("tenor").median()
+    assert size.loc["10Y", "main"] < 0.6 * size.loc["10Y", "issued_only"], size
+    assert size.loc["2Y", "main"] < 0.4 * size.loc["2Y", "issued_only"], size
     # The largest one, 265 bps in December 2023, is gone
-    assert jumps["observed"].max() > 250 and jumps["with_unissued"].abs().max() < 45
+    assert jumps["issued_only"].max() > 250 and jumps["main"].abs().max() < 45
     # The estimate is a little too high in the 10Y, so the basis falls somewhat
-    assert -15 < jumps[jumps["used"]].loc["10Y", "with_unissued"].median() < 0
+    assert -15 < jumps[jumps["used"]].loc["10Y", "main"].median() < 0
 
 
 @pytest.fixture(scope="module")
@@ -412,14 +504,16 @@ def test_the_yield_is_that_of_the_market_before_the_issue_day(data, two_contract
 
 
 def test_front_contract(versions):
-    """It changes four times a year, and its net basis has the opposite sign of the spread."""
-    for _, one in versions.dropna(subset=["front_contract"]).groupby("tenor"):
-        one = one.sort_values("ds")
-        assert one["front_delivery_month"].is_monotonic_increasing
-        left = (one["front_delivery_month"] - one["ds"]).dt.days
-        assert left.between(8, 102).all()
-        clear = one[one["front_contract"].abs() > 1]
-        assert (np.sign(clear["front_net_basis_32nds"]) == -np.sign(clear["front_contract"])).all()
+    """Its net basis has the opposite sign of the spread, also where the main series has no value."""
+    front = versions.dropna(subset=["basis_front_contract"])
+    assert (front.groupby("tenor").size() > [5_200, 5_200, 5_200, 5_200, 3_800]).all()
+    assert versions["net_basis_32nds"].notna().equals(versions["basis_front_contract"].notna())
+    clear = front[front["basis_front_contract"].abs() > 1]
+    assert (np.sign(clear["net_basis_32nds"]) == -np.sign(clear["basis_front_contract"])).all()
+    # After the roll it is the contract of the main series
+    same = front[_front_month(front) == front["delivery_month"]].dropna(subset=["basis"])
+    assert len(same) > 1_000
+    assert (same["basis_front_contract"] == same["basis_issued_only"]).all()
     # Bond holidays with open futures
-    closed = versions["ds"].isin(pd.to_datetime(["2011-10-10", "2011-11-11"]))
-    assert versions[closed]["front_contract"].isna().all()
+    closed = versions["date"].isin(pd.to_datetime(["2011-10-10", "2011-11-11"]))
+    assert versions[closed]["basis_front_contract"].isna().all()

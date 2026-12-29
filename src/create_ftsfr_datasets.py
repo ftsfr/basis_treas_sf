@@ -1,61 +1,38 @@
 """
-Create FTSFR standardized datasets for the Treasury cash-futures basis.
+Create the FTSFR standardized dataset for the Treasury cash-futures basis.
 
-Outputs (long format: unique_id, ds, y):
-- ``ftsfr_treasury_sf_basis.parquet``: delivery-adjusted basis (corrected
-  method; implied repo with the best bond and delivery day minus OIS at the
-  holding period), without the days with bad data
-- ``ftsfr_treasury_sf_basis_bbg.parquet``: Bloomberg-method basis
-  (FUT_IMPLIED_REPO_RT minus OIS interpolated to contract maturity), cleaned
-  as the authors do
+Output (long format: unique_id, ds, y):
+- ``ftsfr_treasury_sf_basis.parquet``: the column ``basis`` of ``treasury_sf_basis.parquet``
 """
+
+from pathlib import Path
 
 import pandas as pd
 
+from calc_basis_versions import OUTPUT_FILE as BASIS_FILE
 from settings import config
-import calc_basis_bloomberg
-import calc_basis_delivery_adjusted
 
-DATA_DIR = config("DATA_DIR")
+DATA_DIR = Path(config("DATA_DIR"))
+OUTPUT_FILE = "ftsfr_treasury_sf_basis.parquet"
 
 
-def to_ftsfr_long(df_wide: pd.DataFrame) -> pd.DataFrame:
-    """Convert a wide basis DataFrame (Date + Treasury_SF_* columns) to
-    FTSFR long format (unique_id, ds, y)."""
-    df = df_wide.copy()
-    df["Date"] = pd.to_datetime(df["Date"])
-    df = df.set_index("Date")
-    df_stacked = df.stack().reset_index()
-    df_stacked.columns = ["ds", "unique_id", "y"]
-    df_stacked = df_stacked[["unique_id", "ds", "y"]]
-    df_stacked["ds"] = pd.to_datetime(df_stacked["ds"])
-    df_stacked = df_stacked.dropna()
-    return df_stacked.sort_values(by=["unique_id", "ds"]).reset_index(drop=True)
+def to_ftsfr_long(df: pd.DataFrame) -> pd.DataFrame:
+    """The main series in FTSFR long format (unique_id, ds, y), without missing days."""
+    df = df.dropna(subset=["basis"])
+    out = pd.DataFrame(
+        {
+            "unique_id": "Treasury_SF_" + df["tenor"].astype(str) + "Y",
+            "ds": df["date"],
+            "y": df["basis"],
+        }
+    )
+    return out.sort_values(["unique_id", "ds"], ignore_index=True)
 
 
 def main():
-    DATA_DIR.mkdir(parents=True, exist_ok=True)
-
-    for label, loader, out_name in [
-        (
-            "delivery-adjusted",
-            calc_basis_delivery_adjusted.load_basis_adj,
-            "ftsfr_treasury_sf_basis.parquet",
-        ),
-        (
-            "Bloomberg-method",
-            calc_basis_bloomberg.load_basis_bbg,
-            "ftsfr_treasury_sf_basis_bbg.parquet",
-        ),
-    ]:
-        df_wide = loader(data_dir=DATA_DIR)
-        df_long = to_ftsfr_long(df_wide)
-        output_path = DATA_DIR / out_name
-        df_long.to_parquet(output_path, index=False)
-        print(
-            f">> Saved {out_name} ({label}): {len(df_long):,} records, "
-            f"{df_long['unique_id'].nunique()} series"
-        )
+    out = to_ftsfr_long(pd.read_parquet(DATA_DIR / BASIS_FILE))
+    out.to_parquet(DATA_DIR / OUTPUT_FILE, index=False)
+    print(f">> Saved {OUTPUT_FILE}: {len(out):,} records, {out['unique_id'].nunique()} series")
 
 
 if __name__ == "__main__":

@@ -72,15 +72,17 @@ def pull_crsp_treasury(
 
 
 def load_crsp_treasury(data_dir=DATA_DIR) -> pd.DataFrame:
-    """The pulled file, with plain text and float columns."""
+    """The pulled file, with plain text, float and date columns."""
     path = Path(data_dir) / CRSP_OUTPUT_FILE
     if not path.exists():
         raise FileNotFoundError(
             f"Not found: {path}. Run src/pull_crsp_treasury.py (requires WRDS)."
         )
     df = pd.read_parquet(path)
-    numbers = df.columns.difference(["tcusip", "caldt", "tdatdt", "tmatdt"])
-    df = df.astype({"tcusip": str, **dict.fromkeys(numbers, float)})
+    dates = ["caldt", "tdatdt", "tmatdt"]
+    numbers = df.columns.difference(["tcusip", *dates])
+    types = {**dict.fromkeys(numbers, float), **dict.fromkeys(dates, "datetime64[ns]")}
+    df = df.astype({"tcusip": str, **types})
     return df.drop_duplicates(["tcusip", "caldt"])
 
 

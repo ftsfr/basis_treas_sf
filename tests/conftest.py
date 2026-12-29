@@ -86,10 +86,10 @@ def choice(data):
 
 @pytest.fixture(scope="session")
 def basis(data):
-    """The two published files, days in rows and tenors in columns."""
-    from compare_to_papers import load_basis
+    """Three versions, days in rows and tenors in columns: the main series, the same with
+    issued bonds only, and the paper's method."""
+    from calc_basis_versions import load_basis
 
-    names = {"adjusted": "ftsfr_treasury_sf_basis", "bbg": "ftsfr_treasury_sf_basis_bbg"}
-    for name in names.values():
-        data(f"{name}.parquet")
+    data("treasury_sf_basis.parquet")
+    names = {"main": "basis", "adjusted": "basis_issued_only", "bbg": "basis_bloomberg"}
     return {key: load_basis(name, DATA_DIR) for key, name in names.items()}

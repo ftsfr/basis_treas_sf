@@ -1,16 +1,21 @@
 """
-Several ways to calculate the Treasury cash-futures basis, side by side.
+The Treasury cash-futures basis: the main series and the other ways to calculate it.
 
-There is no single market convention. This file puts the common ones next to our main
-series, one row per day and tenor (see "Several ways to calculate the basis" in
+There is no single market convention, so ``treasury_sf_basis.parquet`` has one row per
+day and tenor with the versions side by side (see "Several ways to calculate the basis" in
 docs_src/replication_notes.md):
 
-- ``observed``: our main series, ``ftsfr_treasury_sf_basis``.
-- ``with_unissued``: the same, but the next notes that the Treasury will issue are in the
+- ``basis``: the main series. The best bond and delivery day of the first-deferred
+  contract, implied repo minus OIS. The next notes that the Treasury will issue are in the
   basket too. A futures price already reflects a cheap note that can be delivered later,
   so without it the basis can look 100 to 300 bps too low until its issue day.
-- ``paper``: Bloomberg's implied repo minus OIS, ``ftsfr_treasury_sf_basis_bbg``.
-- ``front_contract`` and ``front_net_basis_32nds``: the contract that most people trade,
+- ``basis_issued_only``: the same with issued bonds only
+  (``calc_basis_delivery_adjusted.py``).
+- ``basis_bloomberg``: Bloomberg's implied repo minus OIS, as in Siriwardane, Sunderam, and
+  Wallen (``calc_basis_bloomberg.py``).
+- ``basis_crsp_only``: like ``basis_issued_only``, without any bond field of Bloomberg
+  (``calc_basis_crsp_prices.py``).
+- ``basis_front_contract`` and ``net_basis_32nds``: the contract that most people trade,
   as a spread in bps and as the net basis in 32nds, which is how traders quote it.
 
 **The notes that are not issued yet** (``upcoming_notes``). The Treasury sells 2-, 5- and
@@ -26,7 +31,7 @@ so an unissued note counts only if it is better than all issued bonds by more th
 delivery month, and then the next one.
 
 Output (saved under DATA_DIR):
-- ``treasury_sf_basis_versions.parquet``
+- ``treasury_sf_basis.parquet``
 """
 
 from __future__ import annotations
@@ -37,12 +42,26 @@ import numpy as np
 import pandas as pd
 
 import calc_basis_bloomberg
+import calc_basis_crsp_prices
 import calc_basis_delivery_adjusted as adjusted
 from calc_basis_delivery_adjusted import DATA_DIR, TENOR_YEARS
 from deliverable_bonds import GRADE, _months_between, conversion_factor, is_deliverable
-from format_bbg_basis_treas_sf import DELIVERY_DAY
+from format_bbg_basis_treas_sf import DELIVERY_DAY, contract_volume
 
-OUTPUT_FILE = "treasury_sf_basis_versions.parquet"
+OUTPUT_FILE = "treasury_sf_basis.parquet"
+COLUMNS = [
+    "date", "tenor", "delivery_month", "basis", "uses_unissued",
+    "basis_issued_only", "basis_bloomberg", "basis_crsp_only", "basis_front_contract",
+    "net_basis_32nds", "implied_repo", "ois", "ctd_cusip", "delivery_date", "futures_price", "volume",
+]  # fmt: skip
+# Columns of the file that follow from the chosen bond and day, and their names here
+INPUTS = {
+    "basis": "spread",
+    "implied_repo": "implied_repo_bps",
+    "ois": "ois",
+    "delivery_date": "optimal_delivery_date",
+    "futures_price": "futures_price",
+}
 
 # Years to maturity of the notes that can be in the basket on their issue day. The 20Y
 # and 30Y contracts are left out: a new bond never is the cheapest there.
@@ -83,6 +102,8 @@ def upcoming_notes(days: pd.DataFrame, bonds: pd.DataFrame, tenor: str) -> pd.Da
         last = pd.merge_asof(
             days.sort_values("Date"), known, left_on="Date", right_on="issued"
         ).dropna(subset=["step"])
+        if last.empty:
+            continue
         # The last delivery day is less than eight months away
         for ahead in range(1, 9):
             note = last.drop(columns="issued")
@@ -208,17 +229,31 @@ def pick_front(near: pd.DataFrame, deferred: pd.DataFrame, open_days) -> pd.Data
 
 
 def add_unissued(observed: pd.DataFrame, unissued: pd.DataFrame) -> pd.DataFrame:
-    """The series with unissued notes, by Date and tenor of ``observed``."""
+    """The main series and its inputs, by Date and tenor of ``observed``.
+
+    From the unissued note where it is better by more than ``MIN_GAIN``, from the issued
+    bond on all other days.
+    """
     note = unissued.reindex(observed.index)
     use = (note["spread"] - observed["spread"]) > MIN_GAIN
-    return pd.DataFrame(
-        {
-            "with_unissued": note["spread"].where(use, observed["spread"]),
-            "uses_unissued": use,
-            "ctd_cusip": observed["cusip"].where(~use),
-            "ctd_maturity": note["maturity"].where(use, observed["maturity"]),
-        }
-    )
+    out = {name: note[column].where(use, observed[column]) for name, column in INPUTS.items()}
+    # Nobody knows the CUSIP of a note before it is announced
+    out["ctd_cusip"] = observed["cusip"].where(~use, None)
+    return pd.DataFrame({**out, "uses_unissued": use})
+
+
+def load_deferred_contract(data_dir: Path = DATA_DIR) -> pd.DataFrame:
+    """Delivery month and volume of the first-deferred contract, by Date and tenor."""
+    out = []
+    for tenor, years in TENOR_YEARS.items():
+        df = pd.read_parquet(Path(data_dir) / f"treasury_{years}y_2.parquet")
+        month = pd.to_datetime(df["CURRENT_CONTRACT_MONTH_YR"], format="%b %y", errors="coerce")
+        volume = contract_volume(df, tenor, data_dir)
+        date = pd.to_datetime(df["Date"]).dt.tz_localize(None).dt.normalize()
+        out.append(
+            pd.DataFrame({"Date": date, "tenor": tenor, "delivery_month": month, "volume": volume})
+        )
+    return pd.concat(out).drop_duplicates(["Date", "tenor"]).set_index(["Date", "tenor"])
 
 
 def _long(wide: pd.DataFrame) -> pd.Series:
@@ -228,36 +263,46 @@ def _long(wide: pd.DataFrame) -> pd.Series:
 
 
 def calc_versions(data_dir: Path = DATA_DIR) -> pd.DataFrame:
-    """All versions, one row per ds and tenor."""
+    """All versions, one row per date and tenor on which at least one of them has a value."""
     bonds = adjusted.load_bonds_with_yields(data_dir)
     deferred = add_spread(adjusted.calc_choices(data_dir, bonds=bonds), data_dir)
     left_out = pd.read_parquet(data_dir / adjusted.LEFT_OUT_FILE)
     deferred = deferred.drop(pd.MultiIndex.from_frame(left_out[["Date", "tenor"]]), errors="ignore")
-    unissued = add_spread(calc_unissued_choices(bonds, data_dir), data_dir)
+    choices = calc_unissued_choices(bonds, data_dir)
+    unissued = deferred.iloc[:0] if choices.empty else add_spread(choices, data_dir)
     near = add_spread(adjusted.calc_choices(data_dir, leg=1, bonds=bonds), data_dir)
     front = pick_front(near, deferred, bonds["Date"].unique())
     columns = {
-        "observed": _long(adjusted.load_basis_adj(data_dir)),
         **add_unissued(deferred, unissued),
-        "paper": _long(calc_basis_bloomberg.load_basis_bbg(data_dir)),
-        "front_contract": front["spread"],
-        "front_net_basis_32nds": front["net_basis_32nds"],
-        "front_delivery_month": front["delivery_month"],
+        "basis_issued_only": _long(adjusted.load_basis_adj(data_dir)),
+        "basis_bloomberg": _long(calc_basis_bloomberg.load_basis_bbg(data_dir)),
+        "basis_crsp_only": _long(pd.read_parquet(data_dir / calc_basis_crsp_prices.OUTPUT_FILE)),
+        "basis_front_contract": front["spread"],
+        "net_basis_32nds": front["net_basis_32nds"],
     }
     df = pd.concat(columns, axis=1)
+    df = df[df[[c for c in COLUMNS if c.startswith("basis")]].notna().any(axis=1)]
+    df = df.join(load_deferred_contract(data_dir))
     df["uses_unissued"] = df["uses_unissued"].eq(True)
-    df = df.rename_axis(["ds", "tenor"]).reset_index()
-    order = df["tenor"].map({tenor: i for i, tenor in enumerate(TENOR_YEARS)})
-    return df.assign(order=order).sort_values(["order", "ds"], ignore_index=True).drop(columns="order")
+    df = df.rename_axis(["date", "tenor"]).reset_index()
+    df["tenor"] = df["tenor"].map(TENOR_YEARS)
+    return df.sort_values(["tenor", "date"], ignore_index=True)[COLUMNS]
+
+
+def load_basis(column: str = "basis", data_dir: Path = DATA_DIR) -> pd.DataFrame:
+    """One column of the finished file as a table: days in rows, tenors (2Y, ...) in columns."""
+    df = pd.read_parquet(Path(data_dir) / OUTPUT_FILE, columns=["date", "tenor", column])
+    wide = df.pivot(index="date", columns="tenor", values=column)
+    return wide.rename(columns=lambda years: f"{years}Y").dropna(how="all")
 
 
 def main():
     df = calc_versions(DATA_DIR)
     df.to_parquet(DATA_DIR / OUTPUT_FILE, index=False)
     print(f">> Saved {OUTPUT_FILE} ({len(df):,} rows)")
-    numbers = ["observed", "with_unissued", "paper", "front_contract", "front_net_basis_32nds"]
-    print(df.groupby("tenor", sort=False)[numbers].median().round(1).to_string())
-    print(df.groupby("tenor", sort=False)["uses_unissued"].sum().to_string())
+    numbers = [c for c in COLUMNS if c.startswith("basis")] + ["net_basis_32nds"]
+    print(df.groupby("tenor")[numbers].median().round(1).to_string())
+    print(df.groupby("tenor")["uses_unissued"].sum().to_string())
 
 
 if __name__ == "__main__":

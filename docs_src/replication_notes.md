@@ -166,9 +166,10 @@ differ slightly as well.
 The Bloomberg method follows the authors' public code
 ([arbitrage-spreads-public](https://github.com/esiriwardane/arbitrage-spreads-public))
 and equals their series within 0.2 bps on every common day. Their appendix
-(A.1.4, fn. 3) describes the OIS leg as the average of the 3- and 6-month
-rates; their code interpolates to the contract's maturity, and so does this
-pipeline.
+(A.1.4, fn. 3) uses the average of the 3- and 6-month OIS rates in the final spread,
+and says that interpolation gives virtually the same results. We interpolate to the
+contract's maturity. The two differ by up to 11 bps on single days and by at most
+0.2 bps on average.
 
 ## Definitions and conventions
 

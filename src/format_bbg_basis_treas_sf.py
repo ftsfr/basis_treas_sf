@@ -9,6 +9,7 @@ naming and derived fields. Ported from the ftsfr monorepo
 Inputs (from DATA_DIR):
 - ``ois.parquet``: USD OIS rates (raw Bloomberg ticker columns)
 - ``treasury_{tenor}y_{1,2}.parquet``: per-tenor futures data (near/deferred)
+- ``wrds_treasury_futures.parquet``: volume of each contract
 
 Outputs (saved under DATA_DIR):
 - ``treasury_df.parquet``: combined long-format futures data for all tenors
@@ -19,12 +20,12 @@ Outputs (saved under DATA_DIR):
 
 from __future__ import annotations
 
-import warnings
 from pathlib import Path
 
 import pandas as pd
 from pandas.tseries.holiday import GoodFriday, USFederalHolidayCalendar
 
+from pull_wrds_treasury_futures import WRDS_FUTURES_FILE, load_treasury_futures
 from settings import config
 
 DATA_DIR: Path = config("DATA_DIR")
@@ -77,29 +78,54 @@ def rename_ois_columns(df_ois: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
-def deferred_contract_traded(df: pd.DataFrame, column: str, label: str) -> pd.Series:
-    """True on the days the deferred contract itself traded.
+def wrong_zeros(wrds: pd.DataFrame) -> pd.Series:
+    """True where WRDS has the volume 0 but the contract surely traded or may have.
 
-    Siriwardane, Sunderam, and Wallen keep only days with positive volume in
-    the first-deferred contract (Internet Appendix A.1.4; ``PX_VOLUME`` in
-    their data). ``column`` holds that field for one tenor. If it was never
-    pulled (absent or all missing), no day is dropped and a warning says so.
-    ``FUT_AGGTE_VOL`` is not a substitute: it sums over all listed contracts.
+    Its open interest is above zero, and it rose on that day (2Y, January 28 to February 6,
+    2008) or all contracts of the tenor have the volume 0 (June 6, 2011 in the 30Y). For
+    ``load_treasury_futures``, sorted by contract and Date.
     """
-    if column in df.columns:
-        volume = pd.to_numeric(df[column], errors="coerce")
-        if volume.notna().any():
-            return volume > 0
-    warnings.warn(
-        f"NO VOLUME FILTER for {label}: PX_VOLUME is not in the Bloomberg files. "
-        "Days on which the deferred contract did not trade are KEPT; the paper "
-        "drops them. The 30Y is affected most (Jan 2010-Feb 2020: 2,523 days "
-        "against the paper's 1,734, mean absolute spread 13.7 bps against 11). "
-        "The delivery-adjusted method drops the placeholder prices among them. "
-        "Run pull_bbg_basis_treas_sf.py on a Bloomberg Terminal to get the field.",
-        stacklevel=2,
+    rose = wrds.groupby(["tenor", "delivery_month"])["open_interest"].diff() > 0
+    nothing_at_all = wrds.groupby(["tenor", "Date"])["volume"].transform("sum") == 0
+    return (wrds["volume"] == 0) & (wrds["open_interest"] > 0) & (rose | nothing_at_all)
+
+
+def contract_volume(futures: pd.DataFrame, tenor: str, data_dir: Path) -> pd.Series:
+    """Daily volume of the contract that each row of a Bloomberg futures file is about.
+
+    From WRDS. 0 also on the days before the first row of a contract there: it had not
+    traded yet (2Y, 2004 and 2005). On any other day without a row, and where the zero is
+    wrong (``wrong_zeros``), the volume is missing. That means not known, not zero.
+
+    Without the WRDS file it is Bloomberg's PX_VOLUME, which is empty on days without a
+    trade. ``FUT_AGGTE_VOL`` is not a substitute: it sums over all listed contracts.
+    """
+    if not (Path(data_dir) / WRDS_FUTURES_FILE).exists() and "PX_VOLUME" in futures:
+        return pd.to_numeric(futures["PX_VOLUME"], errors="coerce").astype(float).fillna(0)
+    wrds = load_treasury_futures(data_dir)
+    wrds["volume"] = wrds["volume"].mask(wrong_zeros(wrds))
+    wrds = wrds[wrds["tenor"] == tenor]
+    days = pd.DataFrame(
+        {
+            "Date": pd.to_datetime(futures["Date"]).dt.tz_localize(None).dt.normalize(),
+            "delivery_month": pd.to_datetime(
+                futures["CURRENT_CONTRACT_MONTH_YR"], format="%b %y", errors="coerce"
+            ),
+        }
     )
-    return pd.Series(True, index=df.index)
+    known = wrds.set_index(["Date", "delivery_month"])["volume"]
+    volume = known.reindex(pd.MultiIndex.from_frame(days)).set_axis(futures.index)
+    first = days["delivery_month"].map(wrds.groupby("delivery_month")["Date"].min())
+    return volume.mask(days["Date"] < first, 0)
+
+
+def deferred_contract_traded(volume: pd.Series) -> pd.Series:
+    """True on the days that count for the paper: the deferred contract itself traded.
+
+    Siriwardane, Sunderam, and Wallen drop the other days (Internet Appendix A.1.4).
+    A day on which the volume is not known stays.
+    """
+    return volume != 0
 
 
 def build_last_day_mapping_from_dates(dates: pd.Series) -> pd.DataFrame:
@@ -133,18 +159,20 @@ def combine_treasury_futures_data(data_dir: Path = DATA_DIR) -> pd.DataFrame:
             print(f"Warning: missing futures files for {tenor}Y tenor, skipping")
             continue
 
-        df1 = pd.read_parquet(filepath_1).rename(
+        df1 = pd.read_parquet(filepath_1)
+        df1["Vol_1"] = contract_volume(df1, f"{tenor}Y", data_dir)
+        df1 = df1.rename(
             columns={
                 "FUT_IMPLIED_REPO_RT": "Implied_Repo_1",
-                "PX_VOLUME": "Vol_1",
                 "PX_LAST": "Price_1",
                 "CURRENT_CONTRACT_MONTH_YR": "Contract_1",
             }
         )
-        df2 = pd.read_parquet(filepath_2).rename(
+        df2 = pd.read_parquet(filepath_2)
+        df2["Vol_2"] = contract_volume(df2, f"{tenor}Y", data_dir)
+        df2 = df2.rename(
             columns={
                 "FUT_IMPLIED_REPO_RT": "Implied_Repo_2",
-                "PX_VOLUME": "Vol_2",
                 "PX_LAST": "Price_2",
                 "CURRENT_CONTRACT_MONTH_YR": "Contract_2",
             }

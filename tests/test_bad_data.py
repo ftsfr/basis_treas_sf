@@ -16,16 +16,14 @@ from calc_basis_delivery_adjusted import (
     TENOR_YEARS,
     corrected_first_prices,
     fut_px_at_another_time,
-    load_contract_prices,
     placeholder_days,
 )
-from compare_to_papers import REFERENCE, TENORS
+from compare_to_papers import TENORS
 
 DAYS = pd.bdate_range("2017-03-20", periods=8)
-NONE = float("nan")
 
 
-def _prices(distance, fut_px=None, volume=None, days=DAYS, contracts=None):
+def _prices(distance, days=DAYS, contracts=None):
     """Two days of the old contract, then six of the new one. The front price rises daily."""
     front = 120 + np.arange(len(days)) / 4
     deferred = front - np.array(distance)
@@ -33,8 +31,7 @@ def _prices(distance, fut_px=None, volume=None, days=DAYS, contracts=None):
         {
             "deferred_contract": contracts or ["JUN 17"] * 2 + ["SEP 17"] * 6,
             "deferred_PX_LAST": deferred,
-            "deferred_FUT_PX": deferred if fut_px is None else np.array(fut_px, dtype=float),
-            "deferred_PX_VOLUME": NONE if volume is None else np.array(volume, dtype=float),
+            "deferred_FUT_PX": deferred,
             "front_contract": (["MAR 17"] * 2 + ["JUN 17"] * 6)[: len(days)],
             "front_PX_LAST": front,
             "front_FUT_PX": front,
@@ -45,34 +42,20 @@ def _prices(distance, fut_px=None, volume=None, days=DAYS, contracts=None):
 
 # --- Placeholder prices -------------------------------------------------------------------
 
-NO_TRADE = [1, 1] + [NONE] * 6
-FIXED = [1, 1, 0.5, 0.5, 0.5, 0.7, 0.5, 0.5]
 
-
-def test_unmoved_distance_without_a_trade_is_a_placeholder():
-    """Until the distance moves for the first time, also if it comes back later."""
-    out = placeholder_days(_prices(FIXED, fut_px=NO_TRADE))
-    assert out.tolist() == [False, False, True, True, True, False, False, False]
-
-
-def test_unmoved_distance_with_trades_is_a_price():
-    """The distance between two traded contracts can stay the same for weeks (20Y, 2015)."""
-    assert not placeholder_days(_prices(FIXED)).any()
-
-
-def test_a_copy_of_the_front_price_is_a_placeholder_even_with_a_trade():
+def test_a_copy_of_the_front_price_is_a_placeholder():
+    """From the roll until the price is another one for the first time, not later."""
     out = placeholder_days(_prices([1, 1, 0, 0, 0.3, 0, 0, 0.3]))
     assert out.tolist() == [False, False, True, True] + [False] * 4
 
 
-def test_volume_decides_once_it_is_there():
-    """With PX_VOLUME, a missing FUT_PX does not matter, and an untraded day does."""
-    out = placeholder_days(_prices(FIXED, NO_TRADE, volume=[9, 9, 0, 5, NONE, 0, 0, 0]))
-    assert out.tolist() == [False, False, True, False, True, False, False, False]
+def test_a_fixed_distance_is_no_placeholder():
+    """The distance between two traded contracts can stay the same for weeks (20Y, 2015)."""
+    assert not placeholder_days(_prices([1, 1, 0.5, 0.5, 0.5, 0.7, 0.5, 0.5])).any()
 
 
 def test_a_placeholder_is_known_on_the_day():
-    prices = _prices(FIXED, fut_px=NO_TRADE)
+    prices = _prices([1, 1, 0, 0, 0.3, 0, 0, 0.3])
     full = placeholder_days(prices)
     for n in range(1, len(prices)):
         assert placeholder_days(prices.iloc[:n]).tolist() == full.iloc[:n].tolist()
@@ -150,17 +133,23 @@ def _reason(left_out, tenor, day):
 @pytest.mark.parametrize(
     "tenor, day, reason",
     [
-        # The same price as the front contract
-        ("2Y", "2018-04-02", "placeholder"),
+        # The deferred contract did not trade
+        ("2Y", "2018-04-02", "no trade"),
+        ("5Y", "2022-01-12", "no trade"),
+        ("10Y", "2013-12-20", "no trade"),
+        ("30Y", "2012-03-26", "no trade"),
+        ("30Y", "2017-03-23", "no trade"),
+        ("30Y", "2023-07-10", "no trade"),
+        # It traded, but the closing price is the one of the front contract
+        ("2Y", "2009-01-07", "placeholder"),
         ("10Y", "2020-09-22", "placeholder"),
         ("10Y", "2020-09-23", "placeholder"),
-        ("30Y", "2012-03-22", "placeholder"),
-        ("30Y", "2012-03-26", "placeholder"),
-        ("30Y", "2014-03-25", "placeholder"),
-        # First day after a roll without a trade; the distance is 0.8 points higher next day
-        ("30Y", "2017-03-23", "placeholder"),
+        ("30Y", "2023-07-06", "placeholder"),
+        # Futures and bonds were closed for the funeral of President Reagan
+        ("5Y", "2004-06-11", "bond market closed"),
+        ("10Y", "2004-06-11", "bond market closed"),
+        ("20Y", "2004-06-11", "bond market closed"),
         # First price 0.6 to 1.1 points off, against the front contract on the next day
-        ("10Y", "2013-12-20", "first price corrected"),
         ("20Y", "2014-03-24", "first price corrected"),
         ("20Y", "2021-09-22", "first price corrected"),
         ("30Y", "2024-12-20", "first price corrected"),
@@ -224,38 +213,28 @@ def test_a_new_two_year_note_is_no_error(raw, basis):
 
 @pytest.mark.parametrize("tenor", TENORS)
 def test_no_placeholder_is_left(basis, raw, tenor):
-    """Counted another way: from each roll, walk until the distance to the front moves."""
+    """Counted another way: from each roll, walk until the price is not the front one's."""
     front, deferred = raw[TENOR_YEARS[tenor], 1], raw[TENOR_YEARS[tenor], 2]
     deferred = deferred[deferred["CURRENT_CONTRACT_MONTH_YR"].notna()].loc[SAME_TIME_START:]
     kept = set(basis["adjusted"][tenor].dropna().index)
     found = 0
     for _, days in deferred.groupby("CURRENT_CONTRACT_MONTH_YR"):
-        start = None
-        for day, row in days.iterrows():
-            distance = front["PX_LAST"].get(day, np.nan) - row["PX_LAST"]
-            start = distance if start is None else start
-            if abs(distance - start) > 1e-6:
+        for day, price in days["PX_LAST"].items():
+            if price != front["PX_LAST"].get(day, np.nan):
                 break
-            if np.isnan(row["FUT_PX"]) or distance == 0:
-                found += 1
-                assert day not in kept
-    assert found > 30
+            found += 1
+            assert day not in kept
+    assert found > 0
 
 
-def test_most_placeholders_did_not_trade():
-    """The authors' file has the time to maturity only on days with volume.
-
-    One in seven of the 10Y placeholders had a trade (6 of 41, two of them with exactly the
-    price of the front contract), one in twenty or fewer in the other tenors.
-    """
-    if not REFERENCE.exists():
-        pytest.skip(f"Replication reference data not found: {REFERENCE}")
-    reference = pd.read_stata(REFERENCE).set_index("date")
-    for tenor, limit in zip(TENORS, [0.06, 0.06, 0.2, 0.06, 0.04]):
-        prices = load_contract_prices(tenor).loc[: reference.index.max()]
-        days = prices.index[placeholder_days(prices)].intersection(reference.index)
-        traded = reference.loc[days, f"tfut_{tenor[:-1]}_ttm"].notna()
-        assert len(days) > 30 and traded.mean() < limit
+def test_good_first_prices_stay(basis):
+    """Days on which the contract traded and the distance to the front contract was the same
+    since the roll. An earlier check took them for placeholders."""
+    days = {"2Y": "2020-01-02", "5Y": "2017-07-05", "20Y": "2020-09-22", "30Y": "2018-01-17"}
+    for tenor, day in days.items():
+        value = basis["adjusted"][tenor].dropna()
+        near = value[abs(value.index - pd.Timestamp(day)) <= pd.Timedelta(days=20)]
+        assert abs(value[day] - near.median()) < 5
 
 
 def test_left_out_and_published_days_add_up(basis, left_out, data):

@@ -1,5 +1,5 @@
 """
-The whole calculation on synthetic Bloomberg and CRSP files, from the raw files
+The whole calculation on synthetic Bloomberg and WRDS files, from the raw files
 to the two published datasets.
 
 Every tenor has its own prices, so that a swapped contract, a wrong sign, a
@@ -14,9 +14,12 @@ import calc_basis_bloomberg
 import calc_basis_delivery_adjusted
 import create_ftsfr_datasets
 import format_bbg_basis_treas_sf
-from made_up import write_crsp
+from made_up import write_crsp, write_wrds_futures
+from pull_wrds_treasury_futures import CONTRACT_CODES
 
 DATES = pd.bdate_range("2025-04-07", periods=10)
+# On the fourth day only the front contract trades
+TRADED = np.arange(10) != 3
 # Tenor: (futures price, gross basis in 32nds, Bloomberg implied repo in %)
 MARKET = {
     2: (103.0, -20.0, 4.5),
@@ -46,7 +49,6 @@ def datasets(tmp_path_factory):
             {
                 "Date": DATES,
                 "PX_LAST": price,
-                "PX_VOLUME": 1.0,
                 "CURRENT_CONTRACT_MONTH_YR": "SEP 25",
                 "FUT_IMPLIED_REPO_RT": repo,
                 "FUT_CNVS_FACTOR": 0.9,
@@ -64,6 +66,12 @@ def datasets(tmp_path_factory):
     pd.DataFrame({"Date": DATES, **ois}).to_parquet(folder / "ois.parquet", index=False)
     bonds = [(f"BOND{n}", 0.0, "2025-01-15", end, 90.0) for n, end in MATURITY.items()]
     write_crsp(folder, bonds, DATES)
+    contracts = [
+        (code, month, volume, 100)
+        for code in CONTRACT_CODES.values()
+        for month, volume in [("0625", 9.0), ("0925", np.where(TRADED, 5.0, 0.0))]
+    ]
+    write_wrds_futures(folder, contracts, DATES)
 
     with pytest.MonkeyPatch.context() as patch:
         for module in [
@@ -101,7 +109,8 @@ def test_delivery_adjusted_basis_in_bps(datasets, tenor):
     implied_repo = 10_000 * (price * 0.9 - bond) / bond * 360 / days
     ois = 100 * (3 + days / 365 + 0.01 * np.arange(10))
     basis = datasets[0][f"Treasury_SF_{tenor}Y"]
-    assert np.allclose(basis, implied_repo - ois)
+    assert list(basis.index) == list(DATES[TRADED])
+    assert np.allclose(basis, (implied_repo - ois)[TRADED])
 
 
 @pytest.mark.parametrize("tenor", list(MARKET))
@@ -112,4 +121,5 @@ def test_bloomberg_basis_in_bps(datasets, tenor):
     ois_3m, ois_6m = 3 + 91 / 365, 3 + 182 / 365
     ois = ois_3m + (ois_6m - ois_3m) * (days - 90) / 90 + 0.01 * np.arange(10)
     basis = datasets[1][f"Treasury_SF_{tenor}Y"]
-    assert np.allclose(basis, 100 * (MARKET[tenor][2] - ois))
+    assert list(basis.index) == list(DATES[TRADED])
+    assert np.allclose(basis, 100 * (MARKET[tenor][2] - ois)[TRADED])

@@ -19,7 +19,8 @@ Fields pulled for each Treasury futures contract
 - FUT_AGGTE_OPEN_INT: Aggregate open interest across listed contracts
 - FUT_AGGTE_VOL: Aggregate volume across listed contracts (same value for the
   near and the deferred ticker, so it cannot show whether a contract traded)
-- PX_VOLUME: Volume of the contract itself; the volume filter uses this field
+- PX_VOLUME: Volume of the contract itself; the volume filter uses it only without the
+  file from WRDS (pull_wrds_treasury_futures.py)
 - FUT_CNVS_FACTOR: Conversion factor of the cheapest-to-deliver (CTD) bond
 - FUT_CTD_CUSIP: CUSIP of the CTD bond
 - FUT_CTD_GROSS_BASIS: CTD price minus delivery (invoice) price

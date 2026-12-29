@@ -5,6 +5,7 @@ Pipeline stages:
 1. pull_bbg: Bloomberg futures + OIS data (requires a Bloomberg Terminal;
    skipped when unavailable, in which case cached files in _data are used)
 2. pull_crsp: CRSP daily prices of all Treasury notes and bonds (requires WRDS)
+   pull_wrds_futures: volume of each futures contract (requires WRDS)
 3. format_bbg: combine per-tenor futures files; build last-day mapping
 4. calc_bbg: basis using Bloomberg's implied repo (old method)
 5. calc_adj: basis with the best bond and delivery date for the short (corrected
@@ -54,6 +55,7 @@ TENORS = [2, 5, 10, 20, 30]
 FUTURES_FILES = [
     DATA_DIR / f"treasury_{tenor}y_{leg}.parquet" for tenor in TENORS for leg in (1, 2)
 ]
+WRDS_FUTURES_FILE = DATA_DIR / "wrds_treasury_futures.parquet"
 
 
 ## Helpers for handling Jupyter Notebook tasks
@@ -134,17 +136,34 @@ def task_pull_crsp():
     }
 
 
+def task_pull_wrds_futures():
+    """Pull volume, open interest and settlement prices of the Treasury futures from WRDS."""
+    return {
+        "actions": ["python src/pull_wrds_treasury_futures.py"],
+        "file_dep": ["src/pull_wrds_treasury_futures.py"],
+        "targets": [WRDS_FUTURES_FILE],
+        "verbosity": 2,
+        # After the other pull: if its login fails, there is no second login attempt.
+        "task_dep": ["config", "pull_crsp"],
+    }
+
+
 def task_format_bbg():
     """Combine per-tenor futures files and build the last-day mapping."""
     return {
         "actions": ["python src/format_bbg_basis_treas_sf.py"],
-        "file_dep": ["src/format_bbg_basis_treas_sf.py", *FUTURES_FILES],
+        "file_dep": [
+            "src/format_bbg_basis_treas_sf.py",
+            "src/pull_wrds_treasury_futures.py",
+            WRDS_FUTURES_FILE,
+            *FUTURES_FILES,
+        ],
         "targets": [
             DATA_DIR / "treasury_df.parquet",
             DATA_DIR / "last_day.parquet",
         ],
         "verbosity": 2,
-        "task_dep": ["pull_bbg"],
+        "task_dep": ["pull_bbg", "pull_wrds_futures"],
     }
 
 
@@ -155,6 +174,7 @@ def task_calc_bbg():
         "file_dep": [
             "src/calc_basis_bloomberg.py",
             "src/format_bbg_basis_treas_sf.py",
+            "src/pull_wrds_treasury_futures.py",
             DATA_DIR / "treasury_df.parquet",
             DATA_DIR / "last_day.parquet",
             DATA_DIR / "ois.parquet",
@@ -178,7 +198,9 @@ def task_calc_adj():
             "src/deliverable_bonds.py",
             "src/format_bbg_basis_treas_sf.py",
             "src/pull_crsp_treasury.py",
+            "src/pull_wrds_treasury_futures.py",
             DATA_DIR / "crsp_treasury_notes_bonds.parquet",
+            WRDS_FUTURES_FILE,
             DATA_DIR / "ois.parquet",
             *FUTURES_FILES,
         ],
@@ -191,7 +213,7 @@ def task_calc_adj():
             DATA_DIR / "ois_at_holding_period.parquet",
         ],
         "verbosity": 2,
-        "task_dep": ["pull_bbg", "pull_crsp"],
+        "task_dep": ["pull_bbg", "pull_crsp", "pull_wrds_futures"],
     }
 
 
@@ -205,13 +227,15 @@ def task_calc_crsp():
             "src/deliverable_bonds.py",
             "src/format_bbg_basis_treas_sf.py",
             "src/pull_crsp_treasury.py",
+            "src/pull_wrds_treasury_futures.py",
             DATA_DIR / "crsp_treasury_notes_bonds.parquet",
+            WRDS_FUTURES_FILE,
             DATA_DIR / "ois.parquet",
             *FUTURES_FILES,
         ],
         "targets": [DATA_DIR / "treasury_sf_basis_crsp.parquet"],
         "verbosity": 2,
-        "task_dep": ["pull_bbg", "pull_crsp"],
+        "task_dep": ["pull_bbg", "pull_crsp", "pull_wrds_futures"],
     }
 
 
@@ -226,7 +250,9 @@ def task_calc_versions():
             "src/deliverable_bonds.py",
             "src/format_bbg_basis_treas_sf.py",
             "src/pull_crsp_treasury.py",
+            "src/pull_wrds_treasury_futures.py",
             DATA_DIR / "crsp_treasury_notes_bonds.parquet",
+            WRDS_FUTURES_FILE,
             DATA_DIR / "ois.parquet",
             *FUTURES_FILES,
             DATA_DIR / "basis_treas_sf_adj.parquet",
@@ -282,6 +308,7 @@ def task_test():
             *FUTURES_FILES,
             DATA_DIR / "ois.parquet",
             DATA_DIR / "crsp_treasury_notes_bonds.parquet",
+            WRDS_FUTURES_FILE,
             DATA_DIR / "basis_days_left_out.parquet",
             DATA_DIR / "bond_and_delivery_day.parquet",
             DATA_DIR / "treasury_sf_basis_crsp.parquet",

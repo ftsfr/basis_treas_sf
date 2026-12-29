@@ -10,7 +10,6 @@ have their own files: test_bad_data.py, test_deliverable_bonds.py, test_bond_cho
 The last tests use the files in _data and skip without them.
 """
 
-import warnings
 from pathlib import Path
 
 import numpy as np
@@ -37,7 +36,6 @@ from calc_basis_delivery_adjusted import (
     implied_repo_on_last_delivery_day,
     load_futures_inputs,
 )
-from format_bbg_basis_treas_sf import deferred_contract_traded
 from made_up import write_crsp
 from settings import config
 
@@ -248,8 +246,8 @@ IN_THE_BASKET = {
 }  # fmt: skip
 
 
-def _write_raw_files(folder: Path, dates, volume=None):
-    """Raw files as the two pulls save them, with random synthetic prices.
+def _write_raw_files(folder: Path, dates, volume=1.0):
+    """Raw files as the Bloomberg and CRSP pulls save them, with random synthetic prices.
 
     The front contract moves with the deferred one, at a slightly different distance
     every day, so that no price is a placeholder. Each contract has its own bond.
@@ -261,13 +259,12 @@ def _write_raw_files(folder: Path, dates, volume=None):
             "Date": dates,
             "PX_LAST": 110 + rng.normal(0, 1, n).cumsum(),
             "CURRENT_CONTRACT_MONTH_YR": "SEP 25",
+            "PX_VOLUME": volume,
             "FUT_AGGTE_VOL": 1_000_000.0,
             "FUT_CNVS_FACTOR": 0.9,
             "FUT_CTD_GROSS_BASIS": rng.normal(10, 3, n),
         }
     )
-    if volume is not None:
-        futures["PX_VOLUME"] = volume
     futures["FUT_PX"] = futures["PX_LAST"]
     front = futures[["Date", "PX_LAST", "FUT_PX"]].copy()
     front["CURRENT_CONTRACT_MONTH_YR"] = "JUN 25"
@@ -294,7 +291,6 @@ def _spread(folder: Path) -> pd.DataFrame:
     return calc_arbitrage_spread(*calc_irr(folder), data_dir=folder)
 
 
-@pytest.mark.filterwarnings("ignore:NO VOLUME FILTER")
 def test_no_value_depends_on_later_data(tmp_path):
     """Cutting the input after day t leaves every value up to t unchanged."""
 
@@ -321,13 +317,10 @@ def test_days_without_deferred_volume_are_dropped(tmp_path):
     """The contract's own volume decides, not the aggregate volume."""
     dates = pd.bdate_range("2025-03-24", periods=6)
     _write_raw_files(tmp_path, dates, volume=[5.0, np.nan, 7.0, 0.0, 1.0, 2.0])
-    with warnings.catch_warnings():
-        warnings.simplefilter("error")
-        out = _spread(tmp_path)
+    out = _spread(tmp_path)
     assert list(out.dropna().index) == list(dates[[0, 2, 4, 5]])
 
 
-@pytest.mark.filterwarnings("ignore:NO VOLUME FILTER")
 def test_a_large_value_with_good_inputs_stays(tmp_path):
     """The size of the basis is no reason to drop a day; the authors' rule would."""
     dates = pd.bdate_range("2025-03-24", periods=30)
@@ -343,13 +336,6 @@ def test_a_large_value_with_good_inputs_stays(tmp_path):
     one = pd.DataFrame({"Date": dates, "Tenor": 1, "arb": out["10Y"].to_numpy()})
     flagged = rolling_outlier_flag(one, "Tenor", "Date", "arb")["bad_price"]
     assert list(dates[flagged]) == [dates[15]]
-
-
-def test_missing_volume_field_keeps_all_days_and_warns():
-    df = pd.DataFrame({"FUT_AGGTE_VOL": [1.0, 2.0], "empty": [None, None]})
-    for column in ["PX_VOLUME", "empty"]:
-        with pytest.warns(UserWarning, match="NO VOLUME FILTER for 30Y"):
-            assert deferred_contract_traded(df, column, "30Y").all()
 
 
 def test_ois_interpolation_at_holding_period(tmp_path):
@@ -380,7 +366,6 @@ def _need(*names):
             pytest.skip(f"Not in _data: {name}")
 
 
-@pytest.mark.filterwarnings("ignore:NO VOLUME FILTER")
 @pytest.mark.parametrize("tenor", list(TENOR_YEARS))
 def test_reproduces_bloomberg_implied_repo_on_last_delivery_day(real_bonds, tenor):
     """Without the timing option, our IRR is Bloomberg's FUT_IMPLIED_REPO_RT."""

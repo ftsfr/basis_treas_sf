@@ -28,21 +28,26 @@ sources = [
     "Bloomberg Treasury futures",
     "Bloomberg USD OIS",
     "CRSP Daily Treasury (WRDS)",
+    "LSEG Datastream futures volume (WRDS)",
 ]
 providers = [
     "Bloomberg",
     "CRSP/WRDS",
+    "LSEG/WRDS",
 ]
 contact_required = [
+    "no",
     "no",
     "no",
 ]
 pre_approved = [
     "No",
     "No",
+    "No",
 ]
 provider_links = [
     "https://bloomberg.com",
+    "https://wrds-www.wharton.upenn.edu",
     "https://wrds-www.wharton.upenn.edu",
 ]
 tags = [
@@ -56,9 +61,9 @@ access_types = [
     "Bloomberg Terminal",
     "WRDS subscription",
 ]
-license = "Bloomberg; CRSP"
+license = "Bloomberg; CRSP; LSEG"
 restrictions = "No"
-pull_method = "Futures, CTD gross basis, and OIS pulled from Bloomberg via xbbg; prices and terms of all notes and bonds pulled from CRSP via WRDS"
+pull_method = "Futures, CTD gross basis, and OIS pulled from Bloomberg via xbbg; prices and terms of all notes and bonds pulled from CRSP via WRDS; futures volume pulled from LSEG Datastream via WRDS"
 path = "./_data/ftsfr_treasury_sf_basis.parquet"
 date_col = "ds"
 docs = """
@@ -154,27 +159,24 @@ $$
 
 ### Cleaning
 
-- **Only days with bad input data are left out**, never a day because its value is
+- **Days on which the contract did not trade are left out**, as in the paper (2,160 days in the whole
+  sample, 1,185 of them in the 30Y). The volume of each contract comes from WRDS. A day on which the volume is not known stays (13 days).
+- **Of the other days, only those with bad input data are left out**, never a day because its value is
   large. The authors' outlier rule is not used here; it is used in
-  `ftsfr_treasury_sf_basis_bbg`. Three checks (days left out in the whole sample):
-  1. Placeholder price after a roll (784 days, 418 of them in the 30Y): the
-     distance to the front contract has not moved since the roll, and there was no
-     trade (no `FUT_PX`) or the distance is zero.
-  2. First price after a roll that the next one corrects by more than 40 bps of
-     implied repo (14 days). Known only on the day of the correction.
-  3. Before August 25, 2008: `FUT_PX` does not move with the front contract, by
-     more than 40 bps (76 days). The last trade was at another time.
+  `ftsfr_treasury_sf_basis_bbg`. Four checks (days left out in the whole sample):
+  1. The bond market was closed (June 11, 2004; 3 days).
+  2. Placeholder price after a roll (7 days): the price has been exactly that of the front contract since the roll.
+  3. First price after a roll that the next one corrects by more than 40 bps of
+     implied repo (11 days). Known only on the day of the correction.
+  4. Before August 25, 2008: `FUT_PX` does not move with the front contract, by
+     more than 40 bps (74 days). The last trade was at another time.
 - **A bond with a doubtful CRSP price is not used on that day**: one whose yield moves suddenly
   against Bloomberg's bond, by more than 40 bps of implied repo compared with the five days before.
   The day stays, with the best of the other bonds.
-- Each value uses only that day's data; there is no smoothing. Apart from check 2,
+- Each value uses only that day's data; there is no smoothing. Apart from check 3,
   whether a day is kept is known on that day.
 - The 10Y is 100-270 bps below zero for some days after most rolls of 2022-2023.
   These values are real (see the replication notes).
-- **No volume filter yet.** The paper drops days on which the deferred
-  contract did not trade (`PX_VOLUME`). The cached Bloomberg files lack this
-  field, so such days are kept if they are not placeholders, mostly in the 30Y.
-  The filter applies by itself after the next Bloomberg pull.
 - Files built before December 2026 used CRSP bond prices and a 5-day centered
   median. The changelog says why this changed and by how much.
 
@@ -213,10 +215,11 @@ consistent with the deliverable baskets.
 ### Data Sources
 
 - Bloomberg: first-deferred Treasury futures (TU2, FV2, TY2, US2, WN2) -
-  `PX_LAST`, `FUT_PX`, `PX_VOLUME`, `FUT_CTD_CUSIP`, `FUT_CNVS_FACTOR`,
+  `PX_LAST`, `FUT_PX`, `FUT_CTD_CUSIP`, `FUT_CNVS_FACTOR`,
   `FUT_CTD_GROSS_BASIS`, `CURRENT_CONTRACT_MONTH_YR`; USD OIS (USSO* tickers)
 - CRSP/WRDS: `crspm.tfz_dly` joined to `crspm.tfz_iss` for prices, coupon rates,
   issue and maturity dates, and amounts outstanding of all notes and bonds
+- LSEG Datastream/WRDS: `tr_ds_fut`, volume and open interest of each futures contract
 """
 
 [dataframes.ftsfr_treasury_sf_basis_bbg]
@@ -225,18 +228,23 @@ description = "Daily Treasury cash-futures basis (Bloomberg implied repo minus O
 sources = [
     "Bloomberg Treasury futures",
     "Bloomberg USD OIS",
+    "LSEG Datastream futures volume (WRDS)",
 ]
 providers = [
     "Bloomberg",
+    "LSEG/WRDS",
 ]
 contact_required = [
+    "no",
     "no",
 ]
 pre_approved = [
     "No",
+    "No",
 ]
 provider_links = [
     "https://bloomberg.com",
+    "https://wrds-www.wharton.upenn.edu",
 ]
 tags = [
     "Treasury futures",
@@ -247,10 +255,11 @@ tags = [
 ]
 access_types = [
     "Bloomberg Terminal",
+    "WRDS subscription",
 ]
-license = "Bloomberg"
+license = "Bloomberg; LSEG"
 restrictions = "No"
-pull_method = "Pulled from Bloomberg via xbbg"
+pull_method = "Pulled from Bloomberg via xbbg; futures volume pulled from LSEG Datastream via WRDS"
 path = "./_data/ftsfr_treasury_sf_basis_bbg.parquet"
 date_col = "ds"
 docs = """
@@ -306,11 +315,9 @@ $$
   window reaches 45 days ahead, so whether a day is kept is not known in real
   time. Several dropped 10Y days of 2022-2023 are not bad ticks, so the main
   series (`ftsfr_treasury_sf_basis`) does not use this rule.
-- **No volume filter yet.** The paper drops days on which the deferred
-  contract did not trade (`PX_VOLUME`), which the cached Bloomberg files lack.
-  The 30Y is affected most: January 2010-February 2020 has 2,523 days with a
-  mean absolute spread of 13.7 bps, against 1,734 days and 11 bps in the
-  paper's Table 1. The filter applies by itself after the next Bloomberg pull.
+- Days on which the deferred contract did not trade are left out, as in the paper, with the volume from
+  WRDS. January 2010 to February 2020 has 2,348, 2,388, 2,475, 2,492, and 1,734 days (2Y to 30Y), against
+  2,347, 2,388, 2,477, 2,494, and 1,734 in the paper's Table 1.
 - Missing days and removed outliers stay missing (files built before December
   2026 carried the last value forward for up to 5 days).
 - Sample begins 2004-06-23 (Bloomberg implied repo coverage is unreliable
@@ -324,8 +331,8 @@ Treasury_SF_20Y (US), Treasury_SF_30Y (WN)
 ### Data Source
 
 Bloomberg first-deferred Treasury futures (`FUT_IMPLIED_REPO_RT`,
-`PX_VOLUME`, `CURRENT_CONTRACT_MONTH_YR`) and USD OIS rates
-(USSO1Z, USSOA, USSOC, USSOF, USSO1)
+`CURRENT_CONTRACT_MONTH_YR`) and USD OIS rates
+(USSO1Z, USSOA, USSOC, USSOF, USSO1); LSEG Datastream (WRDS, `tr_ds_fut`) for the volume of each contract
 """
 
 [dataframes.treasury_sf_basis_versions]
@@ -335,21 +342,26 @@ sources = [
     "Bloomberg Treasury futures",
     "Bloomberg USD OIS",
     "CRSP Daily Treasury (WRDS)",
+    "LSEG Datastream futures volume (WRDS)",
 ]
 providers = [
     "Bloomberg",
     "CRSP/WRDS",
+    "LSEG/WRDS",
 ]
 contact_required = [
+    "no",
     "no",
     "no",
 ]
 pre_approved = [
     "No",
     "No",
+    "No",
 ]
 provider_links = [
     "https://bloomberg.com",
+    "https://wrds-www.wharton.upenn.edu",
     "https://wrds-www.wharton.upenn.edu",
 ]
 tags = [
@@ -362,9 +374,9 @@ access_types = [
     "Bloomberg Terminal",
     "WRDS subscription",
 ]
-license = "Bloomberg; CRSP"
+license = "Bloomberg; CRSP; LSEG"
 restrictions = "No"
-pull_method = "Futures, CTD gross basis, implied repo, and OIS pulled from Bloomberg via xbbg; prices and terms of all notes and bonds pulled from CRSP via WRDS"
+pull_method = "Futures, CTD gross basis, implied repo, and OIS pulled from Bloomberg via xbbg; prices and terms of all notes and bonds pulled from CRSP via WRDS; futures volume pulled from LSEG Datastream via WRDS"
 path = "./_data/treasury_sf_basis_versions.parquet"
 date_col = "ds"
 docs = """
@@ -393,7 +405,7 @@ A missing value means that this version has no value for that day, not zero.
 - `observed` is what an arbitrageur could buy and lock in on that day.
 - `with_unissued` is better for the level of the basis. A futures price already reflects a cheap note that will be
   issued before delivery; without it the basis looks up to 268 bps too low until the issue day. It is an estimate. **The 2Y in
-  2004 and 2005 uses an unissued note on 96% and 97% of the days** (the median basis is -44 and -45 bps, and
+  2004 and 2005 uses an unissued note on 97% of the days** (the median basis is -44 and -45 bps, and
   -152 and -142 bps in `observed`).
 - `front_contract` is the contract that most people trade. It is noisy near the roll and has issued bonds only.
 - `front_net_basis_32nds` is how traders quote it. It is not comparable over time, because the same rate is worth more with more days left.
@@ -403,9 +415,9 @@ A missing value means that this version has no value for that day, not zero.
 The Treasury sells 2-, 5- and 7-year notes every month and 10-year notes every quarter. The next ones follow from
 the pattern so far. The yield is on a line between the last 2-, 3-, 5-, 7-, and 10-year notes of that day, moved by the gap
 between Bloomberg and CRSP, and the coupon is that yield rounded down to 1/8. **Nothing comes from a later day.** Such a note is used on
-383 days of the 2Y and 222 days of the 10Y, and never in the other contracts (the 20Y and 30Y are not tried).
+365 days of the 2Y and 220 days of the 10Y, and never in the other contracts (the 20Y and 30Y are not tried).
 
-The best of several estimates is a bit too high: the 10Y basis falls by about 9 bps when the note is issued. The limit of
+The best of several estimates is a bit too high: the 10Y basis falls by about 10 bps when the note is issued. The limit of
 25 bps was chosen with this data; the replication notes show 15 and 40. No version is adjusted for the value of the delivery options.
 """
 
@@ -416,21 +428,26 @@ sources = [
     "Bloomberg Treasury futures",
     "Bloomberg USD OIS",
     "CRSP Daily Treasury (WRDS)",
+    "LSEG Datastream futures volume (WRDS)",
 ]
 providers = [
     "Bloomberg",
     "CRSP/WRDS",
+    "LSEG/WRDS",
 ]
 contact_required = [
+    "no",
     "no",
     "no",
 ]
 pre_approved = [
     "No",
     "No",
+    "No",
 ]
 provider_links = [
     "https://bloomberg.com",
+    "https://wrds-www.wharton.upenn.edu",
     "https://wrds-www.wharton.upenn.edu",
 ]
 tags = [
@@ -443,9 +460,9 @@ access_types = [
     "Bloomberg Terminal",
     "WRDS subscription",
 ]
-license = "Bloomberg; CRSP"
+license = "Bloomberg; CRSP; LSEG"
 restrictions = "No"
-pull_method = "Futures prices and OIS pulled from Bloomberg via xbbg; prices and terms of all notes and bonds pulled from CRSP via WRDS"
+pull_method = "Futures prices and OIS pulled from Bloomberg via xbbg; prices and terms of all notes and bonds pulled from CRSP via WRDS; futures volume pulled from LSEG Datastream via WRDS"
 path = "./_data/treasury_sf_basis_crsp.parquet"
 date_col = "ds"
 docs = """
@@ -463,10 +480,10 @@ factors follow from the rules of the exchange, and the bond prices are CRSP mid 
 
 - **It starts on December 4, 2001**, with the OIS curve. The main series starts in March 2004.
 - **It is noisy from August 25, 2008 on.** CRSP and Bloomberg's futures price are of different
-  times of the day. The median distance from the main series is 4, 8, 12, 23, and 32 bps
+  times of the day. The median distance from the main series is 4, 9, 13, 23, and 35 bps
   (2Y to 30Y), and before that day 2 to 3 bps. Use it for averages, not for single days.
 - CRSP prices are not checked, so a single wrong price can give a value that is too high.
-- The days on which the main method finds a wrong futures price are left out.
+- Days without a trade in the contract and days on which the main method finds a wrong futures price are left out.
 """
 
 [charts.treasury_sf_basis]

@@ -37,12 +37,10 @@
 #    (financing cost exceeds coupon income), the short can prefer to deliver
 #    *early*, and the fixed-date assumption understates the implied repo.
 #
-# The Bloomberg series is cleaned with the authors' outlier rule. From the
-# delivery-adjusted series we take out only days with bad input data, for example
-# placeholder prices after a roll; large values with good data stay (see "Bad data
-# in the main series" in docs_src/replication_notes.md). Both series still contain
-# days on which the deferred contract did not trade; the paper drops them (see
-# "Known open difference" in the same file).
+# Both series leave out the days on which the deferred contract did not trade, as in the
+# paper. The Bloomberg series is also cleaned with the authors' outlier rule. From the
+# delivery-adjusted series we take out only days with bad input data; large values with
+# good data stay (see "Bad data in the main series" in docs_src/replication_notes.md).
 
 # %%
 import matplotlib.pyplot as plt

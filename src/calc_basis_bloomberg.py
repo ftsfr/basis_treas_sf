@@ -208,15 +208,10 @@ def compute_treasury_long(
     )
     df_long.loc[df_long["bad_price"] & df_long["arb"].notnull(), "arb"] = np.nan
 
-    # Require trading volume in the deferred contract
-    traded = pd.Series(True, index=df_long.index)
-    for tenor, group in df_long.groupby("Tenor"):
-        traded.loc[group.index] = format_bbg_basis_treas_sf.deferred_contract_traded(
-            group, "Vol_2", f"{tenor}Y (Bloomberg method)"
-        )
-    df_long = df_long[traded].copy()
-
-    return df_long
+    # Without the days on which the deferred contract did not trade. After the outlier rule,
+    # as in the authors' code
+    traded = format_bbg_basis_treas_sf.deferred_contract_traded(df_long["Vol_2"])
+    return df_long[traded].copy()
 
 
 def compute_treasury_output(df_long: pd.DataFrame) -> pd.DataFrame:

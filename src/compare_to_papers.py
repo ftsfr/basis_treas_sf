@@ -4,9 +4,8 @@ Compare the basis with table 1 of Siriwardane, Sunderam, and Wallen (2025).
 Writes _output/table_1.csv: statistics of the absolute basis, January 2010 to February
 2020, for the paper and for each of our two methods.
 
-The authors drop the days on which the contract did not trade. Our Bloomberg files do not
-say which days those are, so our columns have more days. With the authors' own series (see
-data_manual/README.md) the file also has our numbers on their days.
+Like the authors, we drop the days on which the contract did not trade. With the authors'
+own series (see data_manual/README.md) the file also has our numbers on their days.
 """
 
 import os

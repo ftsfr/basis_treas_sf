@@ -49,12 +49,14 @@ Max Zhalilo (https://github.com/maxz073/p10_Siriwardane_et_al_2026), file
 appendix of Siriwardane, Sunderam, and Wallen (2023), "Segmented Arbitrage".
 Differences from their code are listed in docs_src/replication_notes.md.
 
-Days with bad input data are left out (``bad_data_days``). The checks look at the
-inputs, never at the size of the basis: a large value with good inputs stays.
+Days on which the contract did not trade and days with bad input data are left out
+(``find_days_to_leave_out``). The checks look at the inputs, never at the size of the
+basis: a large value with good inputs stays.
 
 Inputs (from DATA_DIR):
 - ``treasury_{tenor}y_2.parquet``: first-deferred futures contract data
-  (price, volume, CTD CUSIP, conversion factor, gross basis, contract month)
+  (price, CTD CUSIP, conversion factor, gross basis, contract month)
+- ``wrds_treasury_futures.parquet``: volume of each contract
 - ``treasury_{tenor}y_1.parquet``: prices of the front contract, for the checks
 - ``crsp_treasury_notes_bonds.parquet``: terms and prices of all notes and bonds
 - ``ois.parquet``: USD OIS curve
@@ -67,7 +69,7 @@ Outputs (saved under DATA_DIR):
 - ``holding_period_days.parquet``: optimal holding period by tenor (days)
 - ``ois_at_holding_period.parquet``: interpolated OIS by tenor (bps)
 - ``basis_treas_sf_adj.parquet``: final basis by tenor (bps, wide format),
-  without the days that ``bad_data_days`` and the volume filter remove
+  without the days that ``find_days_to_leave_out`` finds
 - ``basis_days_left_out.parquet``: those days, with the reason and the basis
   that they would have had
 """
@@ -83,6 +85,7 @@ from settings import config
 import format_bbg_basis_treas_sf
 from deliverable_bonds import deliverable_bonds, is_deliverable, load_bonds
 from format_bbg_basis_treas_sf import DELIVERY_DAY, SETTLEMENT_DAY
+from pull_crsp_treasury import CRSP_OUTPUT_FILE
 
 DATA_DIR = Path(config("DATA_DIR"))
 
@@ -658,9 +661,18 @@ def load_traded_days(tenor: str, data_dir: Path = DATA_DIR) -> pd.Series:
     """True, by Date, where the first-deferred contract itself traded."""
     df = pd.read_parquet(data_dir / f"treasury_{TENOR_YEARS[tenor]}y_2.parquet")
     df.index = pd.to_datetime(df["Date"]).dt.tz_localize(None).dt.normalize()
-    return format_bbg_basis_treas_sf.deferred_contract_traded(
-        df, "PX_VOLUME", f"{tenor} (delivery-adjusted method)"
-    )
+    volume = format_bbg_basis_treas_sf.contract_volume(df, tenor, data_dir)
+    return format_bbg_basis_treas_sf.deferred_contract_traded(volume)
+
+
+def bond_market_closed(days: pd.DatetimeIndex, data_dir: Path = DATA_DIR) -> np.ndarray:
+    """True on days without any CRSP price, such as June 11, 2004.
+
+    Bloomberg then repeats old prices. Later days than CRSP has are not checked.
+    """
+    crsp = pd.read_parquet(data_dir / CRSP_OUTPUT_FILE, columns=["caldt"])["caldt"]
+    open_days = pd.DatetimeIndex(crsp.unique())
+    return ~days.isin(open_days) & (days <= open_days.max())
 
 
 def load_contract_prices(tenor: str, data_dir: Path = DATA_DIR) -> pd.DataFrame:
@@ -670,7 +682,7 @@ def load_contract_prices(tenor: str, data_dir: Path = DATA_DIR) -> pd.DataFrame:
         df = pd.read_parquet(data_dir / f"treasury_{TENOR_YEARS[tenor]}y_{leg}.parquet")
         df.index = pd.to_datetime(df["Date"]).dt.tz_localize(None).dt.normalize()
         out = pd.DataFrame({f"{name}_contract": df["CURRENT_CONTRACT_MONTH_YR"]})
-        for column in ["PX_LAST", "FUT_PX"] + ["PX_VOLUME"] * (name == "deferred"):
+        for column in ["PX_LAST", "FUT_PX"]:
             values = df[column] if column in df else pd.Series(np.nan, df.index)
             out[f"{name}_{column}"] = pd.to_numeric(values, errors="coerce").astype(float)
         legs.append(out)
@@ -683,32 +695,17 @@ def _distance_to_front(prices: pd.DataFrame) -> pd.Series:
 
 
 def placeholder_days(prices: pd.DataFrame) -> pd.Series:
-    """True where PX_LAST is a placeholder and not a market price.
+    """True where PX_LAST is a copy of the front contract's price and not a market price.
 
-    After a roll, Bloomberg often has no price of the new deferred contract. It
-    shows the price of the front contract, or keeps a fixed distance from it. A
-    day is a placeholder if this distance has not moved since the roll and
-
-    - the contract did not trade: no volume, or no FUT_PX (the last trade) if
-      the volume was not pulled; or
-    - the distance is zero: a copy of the other contract's price.
-
-    An unmoved distance alone is not enough: that of the 20Y can stay the same
-    for weeks with trades every day. Uses no later data. Not needed before
-    ``SAME_TIME_START``, when the futures price is FUT_PX itself. Until 2015
-    FUT_PX sometimes has a value without a trade; those days stay until the
-    volume is there.
+    After a roll, the new deferred contract often has the price of the front contract, for
+    days, until it gets one of its own. Most of these days have no trade and go with the
+    volume filter; on a few the contract traded and the closing price still is the copy.
+    Uses no later data. Not needed before ``SAME_TIME_START``, when the futures price is
+    FUT_PX, a trade.
     """
-    distance = _distance_to_front(prices)
-    contract = prices["deferred_contract"]
-    on_first_day = distance.groupby(contract).transform(lambda d: d.iloc[0])
-    unmoved = (distance == on_first_day).groupby(contract).cummin()
-    volume = prices["deferred_PX_VOLUME"]
-    no_trade = prices["deferred_FUT_PX"].isna()
-    if volume.notna().any():
-        no_trade = ~(volume > 0)
-    late = prices.index >= SAME_TIME_START
-    return unmoved & (no_trade | (distance == 0)) & late
+    is_copy = _distance_to_front(prices) == 0
+    since_roll = is_copy.groupby(prices["deferred_contract"]).cummin()
+    return since_roll & (prices.index >= SAME_TIME_START)
 
 
 def corrected_first_prices(
@@ -807,14 +804,15 @@ def find_days_to_leave_out(
 ) -> pd.DataFrame:
     """One row per day and tenor that is left out: Date, tenor, reason, basis.
 
-    Days with bad data, then days without volume (once PX_VOLUME is pulled).
+    The reason is the first one that holds: no trade, closed bond market, wrong price.
     """
     rows = []
     for tenor in spread.columns:
         one = spread[tenor].dropna()
         why = bad_data_days(tenor, one, holding_period_df[tenor], data_dir)
+        why.insert(0, "bond market closed", bond_market_closed(one.index, data_dir))
         traded = load_traded_days(tenor, data_dir)
-        why["no trade"] = ~traded.reindex(one.index, fill_value=False)
+        why.insert(0, "no trade", ~traded.reindex(one.index, fill_value=False))
         why = why[why.any(axis=1)]
         rows.append(
             pd.DataFrame(

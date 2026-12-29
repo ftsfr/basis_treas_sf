@@ -2,6 +2,32 @@
 
 ## December 29, 2026
 
+**Days without a trade are left out, as in the paper** (both published series). The volume of each contract comes from WRDS
+(`src/pull_wrds_treasury_futures.py`), because our Bloomberg files do not have it. No value that is in both files changes.
+See "The volume filter" in the replication notes.
+
+| | 2Y | 5Y | 10Y | 20Y | 30Y |
+|---|---|---|---|---|---|
+| Days, January 2010 to February 2020, paper | 2,347 | 2,388 | 2,477 | 2,494 | 1,734 |
+| Main series, before | 2,474 | 2,504 | 2,517 | 2,521 | 2,300 |
+| Main series, now | 2,348 | 2,389 | 2,475 | 2,491 | 1,734 |
+| Bloomberg series, before | 2,537 | 2,535 | 2,538 | 2,537 | 2,523 |
+| Bloomberg series, now | 2,348 | 2,388 | 2,475 | 2,492 | 1,734 |
+| Mean absolute basis (bps) in these years, main series, before | 13.9 | 12.5 | 18.8 | 16.6 | 11.9 |
+| Mean absolute basis (bps) in these years, main series, now | 14.1 | 12.6 | 18.8 | 16.6 | 10.6 |
+| Mean absolute basis (bps) in these years, Bloomberg series, before | 13.0 | 12.3 | 18.7 | 16.7 | 13.7 |
+| Mean absolute basis (bps) in these years, Bloomberg series, now | 13.2 | 12.4 | 18.6 | 16.8 | 10.5 |
+| Days, whole sample, main series, before | 4,781 | 5,083 | 5,237 | 5,231 | 3,424 |
+| Days, whole sample, main series, now | 4,522 | 4,849 | 5,168 | 5,181 | 2,655 |
+
+- The main file has 22,375 rows, before 23,756. The Bloomberg file has 22,310, before 24,754.
+- The check for placeholder prices is simpler: with the volume it only looks for copies of the front contract's price. The old one had
+  removed 19 days on which the contract traded. They are back in the main series.
+- June 11, 2004 is out of the main series. The bond market was closed.
+- The settlement prices from WRDS confirm Bloomberg's `PX_LAST`. No price was changed.
+- The new pull script has not been run by `doit` yet. Its input here comes from the same WRDS tables, pulled on December 29.
+- The entries below describe the files before this change, so some of their counts are now lower.
+
 **Several ways to calculate the basis.** The new file `treasury_sf_basis_versions.parquet` has them side by side, one
 row per day and tenor: our main series, the same with notes that are not issued yet, the paper's method, the front
 contract, and its net basis in 32nds. The two published files do not change. See "Several ways to calculate the basis" in the
@@ -35,8 +61,8 @@ day" in the replication notes.
 - 5Y on February 28, 2008 and 30Y on May 10, 2019 are back, with the right bond. Two days of the 20Y are now out
   (May 14, 2004 and January 16, 2008). The file still has 23,756 rows.
 - The CRSP pull now takes all notes and bonds: `crsp_treasury_notes_bonds.parquet` replaces
-  `crsp_treasury_ctd.parquet`. **This pull has not been run yet.** The data here come from an earlier pull of
-  the same CRSP tables; for the bonds that were in the old file, all prices are equal.
+  `crsp_treasury_ctd.parquet`. The new query was run on December 29, 2026 and gives the same rows as the
+  file used here; the script itself has not been run by `doit` yet. For the bonds that were in the old file, all prices are equal.
 - New files: `bond_and_delivery_day.parquet` (the bond and date of each day) and
   `treasury_sf_basis_crsp.parquet` (the basis without Bloomberg's bond fields, from December 2001, to compare).
 

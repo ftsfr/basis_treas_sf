@@ -39,14 +39,15 @@ def test_file_format(data, name):
 
 @pytest.mark.parametrize("name", ["adjusted", "bbg"])
 def test_no_year_loses_its_days(basis, name):
-    """The cleaning removes a few days, not a period. A year has about 250.
+    """The cleaning removes days, not a period. A year has about 250.
 
-    Placeholder prices are most common in the 30Y and the 2Y: up to 60 and 35 days a year.
+    Days without a trade are most common in the 30Y (up to 110 a year) and the 2Y (up to 60).
     """
     count = basis[name].loc["2009":"2024"].groupby(lambda day: day.year).count()
-    enough = {"bbg": (238, 242), "adjusted": (215, 190)}[name]
-    assert (count.drop(columns="30Y") >= enough[0]).all().all()
-    assert (count.loc[2011:, "30Y"] >= enough[1]).all()
+    enough = {"2Y": 185, "5Y": 205, "10Y": 225, "20Y": 225}
+    for tenor, days in enough.items():
+        assert (count[tenor] >= days).all()
+    assert (count.loc[2011:, "30Y"] >= 140).all()
     assert basis[name]["30Y"].first_valid_index() < pd.Timestamp("2010-02-01")
 
 
@@ -54,12 +55,12 @@ def test_no_year_loses_its_days(basis, name):
 
 
 @pytest.mark.parametrize("name", ["adjusted", "bbg"])
-@pytest.mark.parametrize("tenor", ["2Y", "5Y", "10Y", "20Y"])
+@pytest.mark.parametrize("tenor", TENORS)
 def test_table_1(basis, name, tenor):
     """Mean, median and standard deviation of the absolute basis, 2010 to February 2020.
 
-    We keep the days without volume, so the limit is one standard error of the paper's
-    mean, with their autocorrelation: 1.0 to 1.6 bp.
+    The limit is one standard error of the paper's mean, with their autocorrelation: 0.5 to
+    1.6 bp.
     """
     ours, paper = table_1(basis[name]).loc[tenor], TABLE_1.loc[tenor]
     independent_days = paper["days"] * (1 - paper["ar1"]) / (1 + paper["ar1"])
@@ -67,21 +68,8 @@ def test_table_1(basis, name, tenor):
     # 0.5: the paper prints whole basis points
     for column in ["mean", "median", "std"]:
         assert abs(ours[column] - paper[column]) < error + 0.5, column
-    assert abs(ours["ar1"] - paper["ar1"]) < 0.05
-
-
-def test_table_1_ultra_bond(basis):
-    """A third of its days have no trade; the paper drops them and we cannot yet.
-
-    They have stale prices, so our mean is too high in the Bloomberg series, which keeps
-    them all. Without the placeholder prices it is within the paper's rounding and error.
-    """
-    bbg, adjusted = (table_1(basis[name]).loc["30Y"] for name in ("bbg", "adjusted"))
-    assert 13 < bbg["mean"] < 15 and bbg["days"] > 2_500
-    assert abs(adjusted["mean"] - 11) < 1.5
-    assert 2_200 < adjusted["days"] < 2_400
-    for ours in (bbg, adjusted):
-        assert abs(ours["median"] - 9) < 1.5
+    # The authors' own 30Y series has 0.58 too, not the 0.655 of the paper
+    assert abs(ours["ar1"] - paper["ar1"]) < (0.1 if tenor == "30Y" else 0.05)
 
 
 @pytest.mark.parametrize("name", ["adjusted", "bbg"])

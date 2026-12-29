@@ -17,7 +17,7 @@ Columns of the others: `unique_id` (`Treasury_SF_2Y`, `5Y`, `10Y`, `20Y`, `30Y`)
 
 ## Quickstart
 
-You need [uv](https://docs.astral.sh/uv/getting-started/installation/), a Bloomberg Terminal open on the same computer, and a WRDS account with CRSP Treasury data. Keep your WRDS password in `~/.pgpass`.
+You need [uv](https://docs.astral.sh/uv/getting-started/installation/), a Bloomberg Terminal open on the same computer, and a WRDS account with CRSP Treasury and LSEG Datastream futures data. Keep your WRDS password in `~/.pgpass`.
 
 ```bash
 git clone https://github.com/ftsfr/basis_treas_sf.git
@@ -52,8 +52,8 @@ has revised its data.
 
 - **Positive means that futures are rich:** buying the bond and selling the future earns more than OIS.
 - **20Y is the classic bond contract (US)** and 30Y the Ultra Bond contract (WN).
-- **Some days without trading are still included.** Siriwardane, Sunderam and Wallen drop the days on which the contract did not trade. The Bloomberg files behind our data lack the volume field, so this filter is not applied. Our main version leaves out the placeholder prices that Bloomberg shows after a contract roll. It matters most for the 30Y.
-- **Large values stay if the data behind them are good.** Our main version leaves out only days with a wrong price. The Bloomberg version uses the authors' outlier rule, which looks 45 days ahead.
+- **There are gaps.** Like Siriwardane, Sunderam and Wallen, we drop the days on which the contract did not trade. In the 30Y this is about a third of the days. Nothing is filled in.
+- **Large values stay if the data behind them are good.** Apart from these gaps, our main version leaves out only days with a wrong price. The Bloomberg version uses the authors' outlier rule, which looks 45 days ahead.
 - **There is more than one way to calculate the basis.** On some days our main version is far too low, above all in the 2Y of 2004 and 2005, because the futures price already reflects a note that is not issued yet. The versions file adds that note, and also has the front contract and the net basis ([which one to use](docs_src/replication_notes.md#several-ways-to-calculate-the-basis)).
 - **Take care with March 2020.** The sign of the 20Y and 30Y basis in that month depends on the source of the bond price.
 
@@ -67,6 +67,7 @@ The notes explain the trade, the formulas, the checks for bad data, and each dif
 
 - **Bloomberg:** futures prices, cheapest-to-deliver bonds, conversion factors, gross basis, implied repo and OIS rates
 - **CRSP Daily Treasury (WRDS):** prices and terms of all notes and bonds
+- **LSEG Datastream futures (WRDS):** volume and open interest of each futures contract
 
 ## References
 

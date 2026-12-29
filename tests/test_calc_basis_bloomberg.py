@@ -14,10 +14,7 @@ from calc_basis_bloomberg import (
     parse_contract_date,
     rolling_outlier_flag,
 )
-from format_bbg_basis_treas_sf import (
-    build_last_day_mapping_from_dates,
-    combine_treasury_futures_data,
-)
+from format_bbg_basis_treas_sf import build_last_day_mapping_from_dates
 
 
 def test_parse_contract_date_quarterly_cycle():
@@ -136,8 +133,9 @@ def _bloomberg_inputs(volume, repo=None):
 
 
 def test_missing_days_stay_missing_and_volume_filter_applies():
-    """No forward fill; days without volume in the deferred contract are dropped."""
-    volume = [np.nan, 3.0, 0.0] + [5.0] * 7
+    """No forward fill; days with volume 0 in the deferred contract are dropped, and days on
+    which the volume is not known stay."""
+    volume = [0.0, 3.0, 0.0, np.nan] + [5.0] * 6
     out = calc_treasury_bbg(*_bloomberg_inputs(volume))
     kept = out.dropna()["Date"]
     dates = pd.bdate_range("2025-04-01", periods=10)
@@ -195,28 +193,3 @@ def test_values_do_not_change_when_the_contract_month_is_over(cut):
     full = basis(futures).loc[:cut]
     assert full.notna().all().all()
     pd.testing.assert_frame_equal(basis(futures[futures["Date"] <= cut]), full)
-
-
-def test_without_volume_data_all_days_are_kept_with_a_warning():
-    with pytest.warns(UserWarning, match="NO VOLUME FILTER for 10Y"):
-        out = calc_treasury_bbg(*_bloomberg_inputs(np.nan))
-    assert out["Treasury_SF_10Y"].count() == 9
-
-
-@pytest.mark.parametrize("pulled", [True, False])
-def test_volume_column_is_the_volume_of_the_contract_itself(tmp_path, pulled):
-    """Vol_2 comes from PX_VOLUME, never from the aggregate FUT_AGGTE_VOL."""
-    raw = pd.DataFrame(
-        {
-            "Date": pd.bdate_range("2025-04-01", periods=2),
-            "PX_LAST": 110.0,
-            "CURRENT_CONTRACT_MONTH_YR": "SEP 25",
-            "FUT_IMPLIED_REPO_RT": 4.0,
-            "FUT_AGGTE_VOL": 1_000_000.0,
-        }
-    )
-    for leg in (1, 2):
-        one = raw.assign(PX_VOLUME=[7.0, np.nan]) if pulled else raw
-        one.to_parquet(tmp_path / f"treasury_10y_{leg}.parquet", index=False)
-    out = combine_treasury_futures_data(tmp_path)
-    assert out["Vol_2"].notna().tolist() == [pulled, False]

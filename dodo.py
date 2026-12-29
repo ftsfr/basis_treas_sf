@@ -4,7 +4,7 @@ Doit build file for the Treasury cash-futures basis pipeline.
 Pipeline stages:
 1. pull_bbg: Bloomberg futures + OIS data (requires a Bloomberg Terminal;
    skipped when unavailable, in which case cached files in _data are used)
-2. pull_crsp: CRSP daily prices of all Treasury notes and bonds (requires WRDS)
+2. pull_wrds_crsp_treasury: CRSP daily prices of all Treasury notes and bonds (requires WRDS)
    pull_wrds_futures: volume of each futures contract (requires WRDS)
 3. format_bbg: combine per-tenor futures files; build last-day mapping
 4. calc_bbg: basis using Bloomberg's implied repo (the paper's method)
@@ -52,6 +52,9 @@ DATA_DIR = BASE_DIR / "_data"
 OUTPUT_DIR = BASE_DIR / "_output"
 DATAFRAME_DOCS = sorted(Path("docs_src/dataframes").glob("*.md"))
 OS_TYPE = "nix" if platform.system() != "Windows" else "windows"
+
+# A download that fails stops only the tasks that need it.
+DOIT_CONFIG = {"continue": True}
 
 TENORS = [2, 5, 10, 20, 30]
 FUTURES_FILES = [
@@ -115,7 +118,7 @@ def task_config():
 
 
 def task_pull_bbg():
-    """Pull Treasury futures and OIS data from Bloomberg."""
+    """Pull Treasury futures and OIS data from Bloomberg (Bloomberg Terminal)."""
     if not BLOOMBERG_AVAILABLE:
         return _use_bloomberg_data_on_disk(DATA_DIR / "ois.parquet", *FUTURES_FILES)
     return {
@@ -127,8 +130,8 @@ def task_pull_bbg():
     }
 
 
-def task_pull_crsp():
-    """Pull CRSP daily prices of all Treasury notes and bonds from WRDS."""
+def task_pull_wrds_crsp_treasury():
+    """Pull CRSP daily prices of all Treasury notes and bonds from WRDS (WRDS login)."""
     return {
         "actions": ["python src/pull_crsp_treasury.py"],
         "file_dep": ["src/pull_crsp_treasury.py"],
@@ -139,14 +142,14 @@ def task_pull_crsp():
 
 
 def task_pull_wrds_futures():
-    """Pull volume, open interest and settlement prices of the Treasury futures from WRDS."""
+    """Pull volume, open interest and settlement prices of the Treasury futures from WRDS (WRDS login)."""
     return {
         "actions": ["python src/pull_wrds_treasury_futures.py"],
         "file_dep": ["src/pull_wrds_treasury_futures.py"],
         "targets": [WRDS_FUTURES_FILE],
         "verbosity": 2,
         # After the other pull: if its login fails, there is no second login attempt.
-        "task_dep": ["config", "pull_crsp"],
+        "task_dep": ["config", "pull_wrds_crsp_treasury"],
     }
 
 
@@ -215,7 +218,7 @@ def task_calc_adj():
             DATA_DIR / "ois_at_holding_period.parquet",
         ],
         "verbosity": 2,
-        "task_dep": ["pull_bbg", "pull_crsp", "pull_wrds_futures"],
+        "task_dep": ["pull_bbg", "pull_wrds_crsp_treasury", "pull_wrds_futures"],
     }
 
 
@@ -237,7 +240,7 @@ def task_calc_crsp():
         ],
         "targets": [DATA_DIR / "basis_treas_sf_crsp.parquet"],
         "verbosity": 2,
-        "task_dep": ["pull_bbg", "pull_crsp", "pull_wrds_futures"],
+        "task_dep": ["pull_bbg", "pull_wrds_crsp_treasury", "pull_wrds_futures"],
     }
 
 
@@ -306,6 +309,7 @@ def task_test():
             *sorted(Path("src").glob("*.py")),
             *sorted(Path("tests").glob("*.py")),
             "chartbook.toml",
+            "dodo.py",
             *DATAFRAME_DOCS,
             *FUTURES_FILES,
             DATA_DIR / "ois.parquet",

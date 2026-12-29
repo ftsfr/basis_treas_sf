@@ -656,7 +656,7 @@ Each input has a pull task in `dodo.py`, and nothing is read from another projec
 | File in `_data/` | Task | The file behind the current data |
 |---|---|---|
 | `ois.parquet`, `treasury_*.parquet` | `pull_bbg` (`src/pull_bbg_basis_treas_sf.py`) | Not a new pull: the files from before December 2026, to May 30, 2025. They do not have `PX_VOLUME`, which the script now asks for |
-| `crsp_treasury_notes_bonds.parquet` | `pull_crsp` (`src/pull_crsp_treasury.py`) | The query of this script, run by hand on December 29, 2026 |
+| `crsp_treasury_notes_bonds.parquet` | `pull_wrds_crsp_treasury` (`src/pull_crsp_treasury.py`) | The query of this script, run by hand on December 29, 2026 |
 | `wrds_treasury_futures.parquet` | `pull_wrds_futures` (`src/pull_wrds_treasury_futures.py`) | The same tables, pulled by hand on December 29, 2026 for all Treasury futures, then only the five contracts |
 
 So the two WRDS scripts have not been run by `doit` yet. The authors' own series (`treasury_sf_implied_rf.dta`) is no input. It is only for the comparison

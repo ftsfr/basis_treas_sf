@@ -117,10 +117,10 @@ repo over last-day delivery (bps):
 
 | | 2Y | 5Y | 10Y | 20Y | 30Y |
 |---|---|---|---|---|---|
-| Whole sample | 6.7 | 4.4 | 3.4 | 0.7 | 1.0 |
+| Whole sample | 6.5 | 4.5 | 3.4 | 0.7 | 1.0 |
 | 2004–2005 | 0.0 | 0.1 | 0.0 | 0.0 | – |
-| 2006 | 28.7 | 7.0 | 9.3 | 0.0 | – |
-| 2007 | 27.5 | 8.7 | 5.5 | 0.1 | – |
+| 2006 | 30.9 | 7.2 | 9.4 | 0.1 | – |
+| 2007 | 28.9 | 8.4 | 5.2 | 0.0 | – |
 | 2008–2017 | 0.0 | 0.0 | 0.0 | 0.0 | 0.0 |
 | 2018 | 12.3 | 0.2 | 0.1 | 0.0 | 0.0 |
 | 2019 | 1.7 | 0.2 | 3.7 | 0.0 | 0.0 |
@@ -132,9 +132,10 @@ repo over last-day delivery (bps):
 | 2025, to May | 0.3 | 13.9 | 3.3 | 0.0 | 2.4 |
 
 So the option matters in years of negative carry and mostly for the shorter
-tenors. The first delivery day is optimal on 25% of days for the 2Y and 7%
-for the 20Y. The implied repo itself is never below its last-day value. The
-two published *basis* series can still differ in either direction, by up to
+tenors. The first delivery day is optimal on 24% of days for the 2Y and 7%
+for the 20Y. The implied repo itself is never below its last-day value. From
+August 25, 2008, when both series use the same prices (see "Where we deviate"),
+the two published *basis* series can still differ in either direction, by up to
 10 bps downward: early delivery also shortens the OIS horizon, and when the
 OIS curve is inverted the shorter rate is higher. The interpolation grids
 differ slightly as well.
@@ -144,6 +145,7 @@ differ slightly as well.
 | | Delivery-adjusted | Bloomberg |
 |---|---|---|
 | Implied repo | Computed from Bloomberg futures and CTD prices, maximized over delivery dates | Bloomberg `FUT_IMPLIED_REPO_RT` (last delivery day) |
+| Futures price | At the time of the bond price: `FUT_PX` before August 25, 2008, `PX_LAST` from then on | `PX_LAST` |
 | Contract | First-deferred generic (TU2, FV2, TY2, US2, WN2) | Same |
 | Financing benchmark | OIS interpolated (linear in days) to the *optimal holding period* | OIS interpolated (piecewise linear) to contract month-end |
 | Cleaning | The authors' outlier rule, then the volume filter (see below); no smoothing | Same rules; no filling of missing days |
@@ -155,6 +157,53 @@ and equals their series within 0.2 bps on every common day. Their appendix
 (A.1.4, fn. 3) describes the OIS leg as the average of the 3- and 6-month
 rates; their code interpolates to the contract's maturity, and so does this
 pipeline.
+
+## Comparison with Table 1 of the paper
+
+Absolute basis in basis points, January 2010 to February 2020. "Same days" keeps only the
+days of the authors' own series; "all days" is our file, which still has the days without
+trades (see the volume filter below).
+
+| | 2Y | 5Y | 10Y | 20Y | 30Y |
+|---|---|---|---|---|---|
+| Mean, paper | 13 | 12 | 18 | 17 | 11 |
+| Mean, Bloomberg method, same days | 13.2 | 12.4 | 18.6 | 16.8 | 10.5 |
+| Mean, Bloomberg method, all days | 13.0 | 12.3 | 18.7 | 16.7 | 13.7 |
+| Mean, best delivery date, all days | 13.7 | 12.5 | 18.8 | 16.7 | 13.7 |
+| Median, paper | 12 | 9 | 15 | 13 | 9 |
+| Median, Bloomberg method, same days | 11.8 | 9.0 | 14.8 | 12.5 | 8.2 |
+| Standard deviation, paper | 9 | 11 | 15 | 14 | 10 |
+| Standard deviation, Bloomberg method, same days | 9.0 | 10.6 | 15.1 | 14.2 | 9.8 |
+| Largest, paper | 62 | 58 | 113 | 79 | 180 |
+| Largest, Bloomberg method, same days | 58.5 | 54.2 | 113.5 | 79.2 | 179.5 |
+
+`src/compare_to_papers.py` writes the full table, with the AR(1) coefficients, to
+`_output/table_1.csv`.
+
+## Where we deviate, and why
+
+The Bloomberg series follows the authors. The delivery-adjusted series differs in two ways:
+
+1. **The delivery date** is the best one for the short, not the last one (see above).
+2. **The futures price before August 25, 2008** is `FUT_PX`, not `PX_LAST`. Bloomberg
+   computes the implied repo with `PX_LAST`. Until August 22, 2008 it combines that price
+   with a bond price of another time of the day, so the basis has the market's move between the two
+   times in it. The evidence:
+   - The gap between Bloomberg's and CRSP's bond price does not react to the gap between
+     `PX_LAST` and `FUT_PX` until August 22, 2008 (slope 0.00 to 0.01 in the 5Y, 10Y, and
+     20Y, on about 1,000 days each). In the four weeks from August 25 it moves nearly one for one. The change
+     comes at the same time in all contracts.
+   - With `FUT_PX` the median daily change of the basis falls from 14.8 to 8.8 bps (10Y)
+     and from 21.0 to 10.5 bps (20Y). The daily changes of the 10Y and 20Y
+     basis had a correlation of 0.89, now 0.33: most of it was one common error.
+   - Example: on January 23, 2008 the two 10Y futures prices are 1.25 points apart. The basis
+     was -187, +101, and -38 bps on January 22, 23, and 24. It is now -178, -142, and -164.
+
+   The mean hardly changes. Days without `FUT_PX` are left out (328 days of the 2Y, 79 of
+   the 5Y, 8 of the 10Y, 2 of the 20Y); most of the 2Y days have no trade in the authors' data,
+   but most of the 5Y days do. From
+   August 25, 2008 no value changes, so Table 1 is not affected. The authors' series and our
+   Bloomberg series still have this noise before that day.
 
 ### Outliers
 
@@ -170,7 +219,7 @@ Each value uses only that day's data. Outliers are then removed with the
 authors' rule, whose window reaches 45 days ahead, so whether a day is kept is
 not known in real time.
 
-With the current files the rule drops 4, 6, 18, 3, and 14 days (2Y, 5Y, 10Y,
+With the current files the rule drops 5, 7, 18, 4, and 14 days (2Y, 5Y, 10Y,
 20Y, 30Y) of the delivery-adjusted series, none of them in September–October 2008 or March 2020.
 `implied_repo_delivery_adjusted.parquet` still has these days and the untraded
 ones.
@@ -206,6 +255,14 @@ The outlier rule removes only the largest spikes of the 30Y. On 71 days of
 this period the Bloomberg-method 30Y is still more than 50 bps away from its
 local median, and on 65 of them the deferred contract did not trade.
 
+**What such days look like.** After a roll, Bloomberg's price of the new deferred 30Y contract is
+often a placeholder: equal to the price of the front contract, or at a fixed distance from it, for days. On 517
+days of the 30Y the distance to the front contract has not moved since the roll (counting runs of
+three days or more), and 95% of those that the authors' data cover have no trade. An example is June 22 to
+July 11, 2023, with a basis of -350 to -400 bps. Without these days the mean absolute 30Y basis
+in the period of Table 1 is 11.9 bps, not 13.7. The 2Y has 319 such days, with no effect on its mean. We keep
+them until `PX_VOLUME` is pulled, because a rule of our own would be a guess at the same thing.
+
 ### Prices in the delivery-adjusted method
 
 The bond and the futures price must be observed at the same time. Over a
@@ -214,7 +271,7 @@ holding period of 100–200 days, a gap of 0.25 points between them is worth
 recovered from its gross basis: $P = F \cdot CF + \text{GrossBasis}/32$. With
 this price and last-day delivery, the formula reproduces
 `FUT_IMPLIED_REPO_RT` with a median error of 0.0003 bps in all five tenors
-(`src/test_calc_basis_delivery_adjusted.py`). CRSP supplies the coupon rate
+(`tests/test_calc_basis_delivery_adjusted.py`). CRSP supplies the coupon rate
 and the maturity date.
 
 ### March 2020
@@ -231,6 +288,19 @@ where trades took place.
 
 Tenor labels follow Siriwardane et al.: 2Y=TU, 5Y=FV, 10Y=TY, **20Y=US
 (classic bond)**, **30Y=WN (Ultra Bond)**.
+
+## Tests
+
+`uv run pytest` checks three things. Tests that need the licensed data are skipped if the
+files in `_data/` are missing.
+
+- **The code** (`test_calc_basis_*.py`, `test_pipeline.py`): made-up contracts and bonds with
+  known answers, from the raw files to the published ones.
+- **The input** (`test_inputs.py`): the right contract in each file, the calendar, the
+  deliverable maturities, conversion factors by the exchange's formula, bond prices against
+  CRSP, the implied repo against the net basis, and OIS against the policy rate.
+- **The output** (`test_outputs.py`, `test_replication.py`): Table 1, March 2020, the timing
+  option, and the authors' own series if you have it (see `data_manual/README.md`).
 
 ## Attribution and credits
 

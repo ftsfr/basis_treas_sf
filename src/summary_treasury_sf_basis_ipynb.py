@@ -38,7 +38,7 @@
 #
 # Outliers are removed from both series with the authors' rule. Both still
 # contain days on which the deferred contract did not trade; the paper drops
-# them (see "Known open difference" in the README).
+# them (see "Known open difference" in docs_src/replication_notes.md).
 
 # %%
 import matplotlib.pyplot as plt
@@ -83,9 +83,12 @@ stats.round(2)
 
 # %% [markdown]
 # The table below shows the delivery-adjusted basis minus the
-# Bloomberg-method basis. The adjusted IRR is a maximum over delivery dates
-# and cannot be below its last-day value. The difference is large only when
-# early delivery is optimal (2006-2007 and 2022-2024). The two published
+# Bloomberg-method basis. Before August 25, 2008 it is mostly noise in the
+# Bloomberg method, which combines prices of two times of the day (see
+# "Where we deviate, and why" in docs_src/replication_notes.md). After that,
+# the adjusted IRR is a maximum over delivery dates and cannot be below its
+# last-day value, and the difference is large only when early delivery is
+# optimal (2022-2024). The two published
 # *basis* series can still differ in either direction, by up to 10 bps
 # downward: early delivery also shortens the OIS horizon, and when the OIS
 # curve is inverted the shorter rate is higher. The interpolation grids differ

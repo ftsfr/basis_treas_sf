@@ -1,5 +1,27 @@
 # Changelog
 
+## December 28, 2026
+
+**The futures price before August 25, 2008** (delivery-adjusted series only). Bloomberg's
+implied repo combined `PX_LAST` with a bond price of another time of the day until August 22,
+2008. The series now uses `FUT_PX` on those days, the futures price that goes with the bond price. See
+"Where we deviate, and why" in the replication notes. Nothing changes from August 25, 2008 on, and
+nothing in the Bloomberg series.
+
+| March 2004 to August 22, 2008 | 2Y | 5Y | 10Y | 20Y |
+|---|---|---|---|---|
+| Days, before | 1,105 | 1,108 | 1,109 | 1,109 |
+| Days, now | 777 | 1,029 | 1,101 | 1,107 |
+| Median daily change (bps), before | 7.3 | 11.2 | 14.8 | 21.0 |
+| Median daily change (bps), now | 5.8 | 7.5 | 8.8 | 10.5 |
+| Highest value (bps), before | 27 | 115 | 101 | 295 |
+| Highest value (bps), now | 10 | 129 | -7 | 65 |
+| Mean (bps), before | -87 | -49 | -87 | -47 |
+| Mean (bps), now | -90 | -49 | -86 | -46 |
+
+The file has 24,582 rows, before 24,999. The correlation with the authors' series, which keeps the old
+prices, is now 0.92, 0.95, 0.97, 0.89, and 1.00 over the whole sample.
+
 ## December 2026
 
 An earlier version of this repository computed "Treasury yield minus SOFR OIS swap rate," which is a yield spread, not the cash-futures basis. That implementation has been removed.
@@ -33,6 +55,6 @@ Files built before December 2026 differ as follows.
 | Delivery-adjusted series | 2Y | 5Y | 10Y | 20Y | 30Y |
 |---|---|---|---|---|---|
 | Correlation with Siriwardane et al., before | 0.88 | 0.91 | 0.94 | 0.58 | 0.56 |
-| Correlation with Siriwardane et al., now | 0.93 | 0.97 | 0.99 | 1.00 | 1.00 |
+| Correlation with Siriwardane et al., after these changes | 0.93 | 0.97 | 0.99 | 1.00 | 1.00 |
 | Highest value in March 2020 (bps), before | 119 | 165 | 177 | 274 | 649 |
-| Highest value in March 2020 (bps), now | 94 | 91 | 66 | 21 | 82 |
+| Highest value in March 2020 (bps), after | 94 | 91 | 66 | 21 | 82 |

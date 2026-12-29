@@ -100,9 +100,9 @@ where
 
 | Symbol | Meaning |
 |--------|---------|
-| $F$ | Futures price (first-deferred generic contract, `PX_LAST`) |
+| $F$ | Futures price at the time of the bond price (first-deferred generic contract): `PX_LAST`, and `FUT_PX` before August 25, 2008 |
 | $CF$ | Conversion factor of the CTD bond (`FUT_CNVS_FACTOR`) |
-| $P$ | CTD clean price, Bloomberg: $F \\cdot CF$ + `FUT_CTD_GROSS_BASIS`/32, observed with $F$ |
+| $P$ | CTD clean price, Bloomberg: `PX_LAST` $\\cdot CF$ + `FUT_CTD_GROSS_BASIS`/32 |
 | $A_b$ | Accrued interest at settlement $t_s$ |
 | $A_e$ | Accrued interest at delivery $T_d$ |
 | $I_c$ | Intervening coupon ($c/2$ if a coupon date falls in the holding period, else 0) |
@@ -195,7 +195,7 @@ consistent with the deliverable baskets.
 ### Data Sources
 
 - Bloomberg: first-deferred Treasury futures (TU2, FV2, TY2, US2, WN2) -
-  `PX_LAST`, `PX_VOLUME`, `FUT_CTD_CUSIP`, `FUT_CNVS_FACTOR`,
+  `PX_LAST`, `FUT_PX`, `PX_VOLUME`, `FUT_CTD_CUSIP`, `FUT_CNVS_FACTOR`,
   `FUT_CTD_GROSS_BASIS`, `CURRENT_CONTRACT_MONTH_YR`; USD OIS (USSO* tickers)
 - CRSP/WRDS: `crspm.tfz_dly` joined to `crspm.tfz_iss` for the CTD bonds'
   coupon rates and maturity dates

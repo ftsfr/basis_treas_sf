@@ -18,16 +18,16 @@
           "kind": "file",
           "path": "./_data/ftsfr_treasury_sf_basis.parquet"
         },
-        "content_hash": "sha256:7df7d6c47076323bc8d6cab60047a321590739f6049512f6d4ee3ef361374723",
-        "size_bytes": 328999,
+        "content_hash": "sha256:1ec8814936e07f5e6e6f800bc2094377084f7c131e4c95dfb52c51ad6020e2cb",
+        "size_bytes": 324203,
         "date_col": "ds",
         "as_of": "2025-05-30",
         "rows": {
-          "2004-03-23/2004-12-31": "sha256:12a27cbeb5e2803005a2f5ac3f4bce4f77bd5bb82da50309c1fc75f3cc7ac10b",
-          "2005-01-03/2005-12-30": "sha256:dcc033424f051c40df2b5931d687768b074dc2e32b33f9e4139cb86ae8ca03fa",
-          "2006-01-03/2006-12-29": "sha256:f4ba1c31a98614ed4e4490f70f2ea327232b8104b85dda0f1419c3885a9152eb",
-          "2007-01-02/2007-12-31": "sha256:de094bde862e0b067b4c821bd237199d60e7675a5d06d76cb056b5c84dfda78a",
-          "2008-01-02/2008-12-31": "sha256:74ff83b41d5454b06c89fe7bc55a5c4d4be5c6379628c2f98bc6fa10f3e140ee",
+          "2004-03-23/2004-12-31": "sha256:a66f57a50641a0af809fe9da60e1939c05dce0203a93c126f16e53c7c5f49948",
+          "2005-01-03/2005-12-30": "sha256:234c5727da3dce566a402db96dfefd9b3b619f87be1d4e036c67a0ae83744a0f",
+          "2006-01-03/2006-12-29": "sha256:b1c36984b03991a11d4c046eb11076c0df9d92c1bba3fa1c7d4a8b2179a024fe",
+          "2007-01-02/2007-12-31": "sha256:bf6150c8a8fa39d634dc0f3e82515cbec9203ba688c3c29b27e70644e7c3dc13",
+          "2008-01-02/2008-12-31": "sha256:f03c0e99314a6eeaa5f82d8b8e63aeba52fbcfa9c1875fbb7593cccf1d582d05",
           "2009-01-02/2009-12-31": "sha256:7a337eb0426c196ef3f612494fc3c9af5d026bafdd233ef83caae1e16a83929c",
           "2010-01-04/2010-12-31": "sha256:ff5522f993a98e6b1a0191d47c107d930a4c071b5641cd541a6b121f4a4bd7d8",
           "2011-01-03/2011-12-30": "sha256:78e755127100dc5f6b0303c9fbf86d5bde507e2408ae22b51e3a56e7e533563e",
@@ -46,7 +46,7 @@
           "2024-01-02/2024-12-31": "sha256:bc1895f95cd1c71e6affe29b1108c484e5f5a2a233ec81c33595430711d5bc0d",
           "2025-01-02/2025-05-30": "sha256:85b0b3b861528f7e2eb627911fb4d33f7032751147f11dad116d77d36d1672b1"
         },
-        "row_count": 24999,
+        "row_count": 24582,
         "column_kinds": {
           "unique_id": "text",
           "ds": "timestamp",

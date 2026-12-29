@@ -37,11 +37,15 @@ delivery on the last delivery day the formula reproduces
 FUT_IMPLIED_REPO_RT (``implied_repo_on_last_delivery_day`` and its test).
 CRSP supplies only the coupon rate and the maturity date.
 
+Before August 25, 2008 that bond price goes with another futures price,
+FUT_PX, and not with the later PX_LAST. F is FUT_PX on those days
+(``futures_price_at_bond_quote``; evidence in docs_src/replication_notes.md).
+
 Ported (with vectorization) from the implementation by George Lord and
 Max Zhalilo (https://github.com/maxz073/p10_Siriwardane_et_al_2026), file
 ``src/calc_spread.py``, which itself follows the Treasury spot-futures
 appendix of Siriwardane, Sunderam, and Wallen (2023), "Segmented Arbitrage".
-Differences from their code are listed in the README.
+Differences from their code are listed in docs_src/replication_notes.md.
 
 Inputs (from DATA_DIR):
 - ``treasury_{tenor}y_2.parquet``: first-deferred futures contract data
@@ -95,6 +99,10 @@ OIS_LABEL_DAYS = {
     "OIS_9M": 274,
     "OIS_1Y": 365,
 }
+
+# First day on which Bloomberg's CTD price moves with PX_LAST. Before it, the
+# bond price is taken at the time of FUT_PX.
+SAME_TIME_START = pd.Timestamp("2008-08-25")
 
 _MONTH_ABBR = {
     "JAN": 1, "FEB": 2, "MAR": 3, "APR": 4, "MAY": 5, "JUN": 6,
@@ -233,6 +241,19 @@ def _irr_series(
     return out
 
 
+def futures_price_at_bond_quote(df: pd.DataFrame) -> pd.Series:
+    """The futures price at the time of Bloomberg's CTD price.
+
+    Bloomberg computes the gross basis and the implied repo with PX_LAST. Before
+    ``SAME_TIME_START`` the bond price does not move with PX_LAST but with
+    FUT_PX, which is up to 1.25 points away (10Y, January 23, 2008).
+    """
+    early = df["Date"] < SAME_TIME_START
+    if not early.any():
+        return df["px_last"]
+    return df["px_last"].where(~early, pd.to_numeric(df["FUT_PX"], errors="coerce"))
+
+
 def load_futures_inputs(tenor: str, data_dir: Path = DATA_DIR) -> pd.DataFrame:
     """Load and clean first-deferred futures inputs for one tenor label."""
     tenor_years = TENOR_YEARS[tenor]
@@ -260,10 +281,12 @@ def load_futures_inputs(tenor: str, data_dir: Path = DATA_DIR) -> pd.DataFrame:
     df["clean_price"] = (
         df["px_last"] * df["fut_cnvs_factor"] + df["fut_ctd_gross_basis"] / 32
     )
+    df["futures_price"] = futures_price_at_bond_quote(df).astype(float)
     df = _delivery_dates_from_contract_month(df, tenor)
     cols = [
         "Date",
         "px_last",
+        "futures_price",
         "fut_ctd_cusip",
         "fut_cnvs_factor",
         "clean_price",
@@ -293,7 +316,7 @@ def load_bond_terms(data_dir: Path = DATA_DIR) -> pd.DataFrame:
 def _merge_bond_terms(futures_df: pd.DataFrame, bonds: pd.DataFrame) -> pd.DataFrame:
     """Usable futures days joined to the CTD bond's coupon and maturity."""
     raw = futures_df.dropna(
-        subset=["clean_price", "fut_ctd_cusip", "fut_dlv_dt_first", "fut_dlv_dt_last"]
+        subset=["clean_price", "futures_price", "fut_ctd_cusip", "fut_dlv_dt_first", "fut_dlv_dt_last"]
     )
     merged = raw.merge(
         bonds,
@@ -306,25 +329,28 @@ def _merge_bond_terms(futures_df: pd.DataFrame, bonds: pd.DataFrame) -> pd.DataF
     return merged
 
 
-def _irr_at(merged: pd.DataFrame, delivery: pd.Series) -> pd.Series:
+def _irr_at(
+    merged: pd.DataFrame, delivery: pd.Series, price: str = "futures_price"
+) -> pd.Series:
     """Implied repo (bps) for delivery on the given dates."""
     m = _compute_ae_ic_d1_d2(merged, delivery)
     return _irr_series(
-        merged, m, merged["clean_price"], m["Ab"], merged["px_last"],
+        merged, m, merged["clean_price"], m["Ab"], merged[price],
         merged["fut_cnvs_factor"],
     )
 
 
 def implied_repo_on_last_delivery_day(
-    futures_df: pd.DataFrame, bonds: pd.DataFrame
+    futures_df: pd.DataFrame, bonds: pd.DataFrame, price: str = "px_last"
 ) -> pd.Series:
     """Implied repo (bps, by Date) without the timing option.
 
-    This is what Bloomberg's FUT_IMPLIED_REPO_RT reports; a check on the
-    prices, calendar, coupons, and formula used in this module.
+    With PX_LAST this is what Bloomberg's FUT_IMPLIED_REPO_RT reports; a check
+    on the prices, calendar, coupons, and formula used in this module.
     """
     merged = _merge_bond_terms(futures_df, bonds)
-    return _irr_at(merged, merged["fut_dlv_dt_last"]).set_axis(merged["Date"])
+    irr = _irr_at(merged, merged["fut_dlv_dt_last"], price)
+    return irr.set_axis(merged["Date"])
 
 
 def calc_implied_repo_for_tenor(

@@ -328,6 +328,87 @@ Bloomberg first-deferred Treasury futures (`FUT_IMPLIED_REPO_RT`,
 (USSO1Z, USSOA, USSOC, USSOF, USSO1)
 """
 
+[dataframes.treasury_sf_basis_versions]
+name = "treasury_sf_basis_versions"
+description = "Daily Treasury cash-futures basis for 5 tenors, calculated in several ways side by side"
+sources = [
+    "Bloomberg Treasury futures",
+    "Bloomberg USD OIS",
+    "CRSP Daily Treasury (WRDS)",
+]
+providers = [
+    "Bloomberg",
+    "CRSP/WRDS",
+]
+contact_required = [
+    "no",
+    "no",
+]
+pre_approved = [
+    "No",
+    "No",
+]
+provider_links = [
+    "https://bloomberg.com",
+    "https://wrds-www.wharton.upenn.edu",
+]
+tags = [
+    "Treasury futures",
+    "implied repo",
+    "basis trade",
+    "fixed income",
+]
+access_types = [
+    "Bloomberg Terminal",
+    "WRDS subscription",
+]
+license = "Bloomberg; CRSP"
+restrictions = "No"
+pull_method = "Futures, CTD gross basis, implied repo, and OIS pulled from Bloomberg via xbbg; prices and terms of all notes and bonds pulled from CRSP via WRDS"
+path = "./_data/treasury_sf_basis_versions.parquet"
+date_col = "ds"
+docs = """
+## Treasury Cash-Futures Basis, Several Ways
+
+There is no single convention for this basis. This file has the common ones side by side, one row per
+day (`ds`) and `tenor` (2Y, 5Y, 10Y, 20Y, 30Y).
+
+| Column | Unit | Description |
+|--------|------|-------------|
+| ds, tenor | | Date and contract (2Y=TU, 5Y=FV, 10Y=TY, 20Y=US, 30Y=WN) |
+| observed | bps | Our main series, equal to `ftsfr_treasury_sf_basis`: the best **issued** bond and delivery day of the first-deferred contract, implied repo minus OIS |
+| with_unissued | bps | The same, but notes that are **not issued yet** count too, if they are better by more than 25 bps |
+| uses_unissued | | True on the days on which `with_unissued` uses such a note |
+| ctd_cusip | | The bond behind `with_unissued`. Empty if it is not issued yet: nobody knew its CUSIP on that day |
+| ctd_maturity | | Maturity of that bond, also for a note that is not issued yet |
+| paper | bps | Bloomberg's implied repo minus OIS, equal to `ftsfr_treasury_sf_basis_bbg` |
+| front_contract | bps | Like `observed`, for the **front** contract until 5 business days before its delivery month, then for the next one |
+| front_net_basis_32nds | 32nds | The net basis of the bond and day behind `front_contract`: price - futures price x factor - carry at OIS. The opposite sign of `front_contract` |
+| front_delivery_month | | Delivery month of the contract behind the two front columns |
+
+A missing value means that this version has no value for that day, not zero.
+
+### Which one to use
+
+- `observed` is what an arbitrageur could buy and lock in on that day.
+- `with_unissued` is better for the level of the basis. A futures price already reflects a cheap note that will be
+  issued before delivery; without it the basis looks up to 268 bps too low until the issue day. It is an estimate. **The 2Y in
+  2004 and 2005 uses an unissued note on 96% and 97% of the days** (the median basis is -44 and -45 bps, and
+  -152 and -142 bps in `observed`).
+- `front_contract` is the contract that most people trade. It is noisy near the roll and has issued bonds only.
+- `front_net_basis_32nds` is how traders quote it. It is not comparable over time, because the same rate is worth more with more days left.
+
+### Notes that are not issued yet
+
+The Treasury sells 2-, 5- and 7-year notes every month and 10-year notes every quarter. The next ones follow from
+the pattern so far. The yield is on a line between the last 2-, 3-, 5-, 7-, and 10-year notes of that day, moved by the gap
+between Bloomberg and CRSP, and the coupon is that yield rounded down to 1/8. **Nothing comes from a later day.** Such a note is used on
+383 days of the 2Y and 222 days of the 10Y, and never in the other contracts (the 20Y and 30Y are not tried).
+
+The best of several estimates is a bit too high: the 10Y basis falls by about 9 bps when the note is issued. The limit of
+25 bps was chosen with this data; the replication notes show 15 and 40. No version is adjusted for the value of the delivery options.
+"""
+
 [dataframes.treasury_sf_basis_crsp]
 name = "treasury_sf_basis_crsp"
 description = "Daily Treasury cash-futures basis from futures prices and CRSP bond prices only, to compare, from December 2001"

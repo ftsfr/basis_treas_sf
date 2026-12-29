@@ -10,9 +10,10 @@ Daily implied repo rate of buying a Treasury and delivering it into a futures co
 |---|---|
 | `ftsfr_treasury_sf_basis.parquet` | Our basis: the implied repo rate is computed with the best bond and delivery date |
 | `ftsfr_treasury_sf_basis_bbg.parquet` | The same with Bloomberg's implied repo rate, which assumes delivery on the last day |
+| `treasury_sf_basis_versions.parquet` | Several ways to calculate the basis side by side, one row per day (`ds`) and `tenor` |
 | `treasury_sf_basis_crsp.parquet` | To compare: our basis with CRSP bond prices only. It starts in December 2001 and is noisy |
 
-Columns: `unique_id` (`Treasury_SF_2Y`, `5Y`, `10Y`, `20Y`, `30Y`), `ds` (date) and `y` (basis points).
+Columns of the others: `unique_id` (`Treasury_SF_2Y`, `5Y`, `10Y`, `20Y`, `30Y`), `ds` (date) and `y` (basis points).
 
 ## Quickstart
 
@@ -53,6 +54,7 @@ has revised its data.
 - **20Y is the classic bond contract (US)** and 30Y the Ultra Bond contract (WN).
 - **Some days without trading are still included.** Siriwardane, Sunderam and Wallen drop the days on which the contract did not trade. The Bloomberg files behind our data lack the volume field, so this filter is not applied. Our main version leaves out the placeholder prices that Bloomberg shows after a contract roll. It matters most for the 30Y.
 - **Large values stay if the data behind them are good.** Our main version leaves out only days with a wrong price. The Bloomberg version uses the authors' outlier rule, which looks 45 days ahead.
+- **There is more than one way to calculate the basis.** On some days our main version is far too low, above all in the 2Y of 2004 and 2005, because the futures price already reflects a note that is not issued yet. The versions file adds that note, and also has the front contract and the net basis ([which one to use](docs_src/replication_notes.md#several-ways-to-calculate-the-basis)).
 - **Take care with March 2020.** The sign of the 20Y and 30Y basis in that month depends on the source of the bond price.
 
 ## Method

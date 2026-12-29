@@ -2,6 +2,16 @@
 
 ## December 29, 2026
 
+**Several ways to calculate the basis.** The new file `treasury_sf_basis_versions.parquet` has them side by side, one
+row per day and tenor: our main series, the same with notes that are not issued yet, the paper's method, the front
+contract, and its net basis in 32nds. The two published files do not change. See "Several ways to calculate the basis" in the
+replication notes.
+
+- With the unissued notes, 383 days of the 2Y and 222 of the 10Y change, by more than 25 bps each. The median 2Y basis is
+  -44 instead of -152 bps in 2004, and -45 instead of -142 bps in 2005.
+- The notes said that 38 days of the 10Y in 2022 and 2023 had this problem. It is 52 days in these years and 222 in the whole sample.
+- `bond_and_delivery_day.parquet` has four more columns: coupon rate, maturity, settlement date, and delivery month.
+
 **The bond is chosen together with the delivery date** (delivery-adjusted series only; the Bloomberg series does
 not change). Bloomberg names the cheapest bond for delivery on the last day. For early delivery another bond can
 be cheaper, mostly in the 2Y since 2023. The series now takes the best pair of bond and date from all bonds that

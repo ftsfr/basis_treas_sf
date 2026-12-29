@@ -396,12 +396,14 @@ Until December 28, 2026 the main series used the authors' rule too. It dropped 4
 **The 10Y blocks of 2022-2023 are real.** After several quarterly rolls the 10Y basis is 100-270 bps
 below zero for some days. Bloomberg's CTD is then an old 7-year note, until the next one is issued
 and becomes the CTD. For example, 912828YS gave a basis of about -220 bps from 2022-09-22 until
-91282CFL replaced it on 2022-09-29. There are 38 such days, and the authors' rule removes 15 of them. The prices
+91282CFL replaced it on 2022-09-29. On 52 days of these two years an unissued note would be better by more than 25 bps
+(222 days of the 10Y in the whole sample, and 383 of the 2Y; see "Notes that are not issued yet"). The authors' rule removes
+15 of them. The prices
 are good: the contract traded on every day (5 to 978 contracts), `FUT_PX` and `PX_LAST` agree, and the bond
 price is within 0.25 points of CRSP's. When a block ends, the bond changes but the distance between
-the two contracts does not. A likely reason is that the futures price already reflects the next 7-year note,
-which is not issued yet but can be delivered. So these values need not be a profit that somebody missed. They are
-the basis by the definition of the paper.
+the two contracts does not. The reason is that the futures price already reflects the next 7-year note,
+which is not issued yet but can be delivered: with that note in the basket the blocks are gone (`with_unissued`). So these
+values are not a profit that somebody missed. They are the basis by the definition of the paper.
 
 **Days that we keep, but do not trust fully:**
 
@@ -464,9 +466,130 @@ where trades took place.
 Tenor labels follow Siriwardane et al.: 2Y=TU, 5Y=FV, 10Y=TY, **20Y=US
 (classic bond)**, **30Y=WN (Ultra Bond)**.
 
+## Several ways to calculate the basis
+
+There is no single market convention. `treasury_sf_basis_versions.parquet`
+(`src/calc_basis_versions.py`) has the common ones side by side, one row per day and tenor. All spreads are
+implied repo minus OIS to the delivery day, in bps.
+
+| Column | What it is | Good for | Weakness |
+|---|---|---|---|
+| `observed` | Our main series: the best issued bond and delivery day, first-deferred contract | What an arbitrageur could buy and lock in on that day | Too low while the futures price already reflects a note that is not issued yet |
+| `with_unissued` | The same, but the next scheduled 2-, 5-, 7- and 10-year notes are in the basket too | The level of the basis, without jumps on issue days | On those days it is an estimate, a little too high in the 10Y. Nobody can buy the note yet |
+| `paper` | Bloomberg's implied repo, the authors' cleaning (`ftsfr_treasury_sf_basis_bbg`) | Comparing with the paper | Fixed bond and delivery on the last day: too low when carry is negative |
+| `front_contract` | The best issued bond and day of the nearest contract until 5 business days before its delivery month, then of the next one | The contract that most people trade | Noisy near the roll: with 10 days left, 0.01 points are about 35 bps. Every contract change is a break |
+| `front_net_basis_32nds` | The same trade in points: price - futures price x factor - carry at OIS, in 32nds | What traders quote; its change is the profit of the position | Not comparable over time or tenors: the same rate is worth more with more days left |
+
+Who uses what:
+
+| Source | Contract | Bond and delivery day | Financing rate | Options |
+|---|---|---|---|---|
+| Siriwardane, Sunderam, and Wallen | First-deferred | Bloomberg's, last day | OIS | No |
+| [Fleckenstein and Longstaff (2020)](https://academic.oup.com/rfs/article-abstract/33/11/5051/5807620) | 5Y | Highest implied repo, end of the contract | Term repo of 5-year notes | Adds back a small value for the choice of the bond, not of the day |
+| [Barth and Kahn (2021)](https://www.financialresearch.gov/working-papers/files/OFRwp-21-01-hedge-funds-and-the-treasury-cash-futures-disconnect.pdf) | Several, by days to delivery | Cheapest of the bonds "available to traders" that day, first day | Treasury bills | No |
+| [FEDS Note, March 2024](https://www.federalreserve.gov/econres/notes/feds-notes/quantifying-treasury-cash-futures-basis-trades-20240308.html) | The one with the highest open interest | Cheapest to deliver, first or last day by the sign of the carry | Dealer quotes of term repo for that bond | Adds back a value for the choice of the bond and of the day |
+| [Treasury Borrowing Advisory Committee, November 2026](https://home.treasury.gov/system/files/221/TBACCharge2Q42026.pdf) (p. 14) | Not stated | Cheapest to deliver | OIS for the implied repo, term repo for the net basis | Not included: "Recent spikes in US and WN net basis reflect embedded optionality" |
+
+We opened all of these. Only Barth and Kahn say what they do with a note that is not issued yet: they leave it out, and note
+that a new one can become the cheapest.
+
+That committee reports an implied repo of roughly 0 to 15 bps above OIS in the 2Y, 5Y, and 10Y contracts over the two
+years to September 2026 (from Morgan Stanley). Our data end in May 2025. The medians for 2024 and 2025 are 5 to 14 bps in `with_unissued`, 4 to 13 in `observed`,
+-2 to 7 in `front_contract`, and -33 to 4 in `paper`.
+
+### Notes that are not issued yet
+
+The Treasury sells 2-, 5- and 7-year notes every month and 10-year notes every quarter. If such a note will be the
+cheapest one to deliver, the futures price reflects it months before its issue day. Issued bonds then look too dear,
+and the basis too low. On the issue day the basis jumps, by up to 265 bps (10Y, December 29, 2023), although the
+distance to the price of the nearer contract hardly moves (from -0.66 to -0.73 points on that day).
+
+`with_unissued` adds these notes to the basket:
+
+- **Which ones:** the pattern of the notes issued so far goes on (`upcoming_notes`). From June 2009 on, all 7-year
+  notes and 95% of the 2-year notes that this expects came. In the other months the Treasury sold an old note once more.
+- **Yield:** on a straight line between that day's last 2-, 3-, 5-, 7-, and 10-year notes, moved by the gap between
+  Bloomberg and CRSP as for all other bonds. CRSP has some quotes from the days between auction and issue, which we do not
+  use. Against them the median error is below 0.5 bps, and the standard deviation is 1.7 bps for the 2-year and 0.6 bps for
+  the 7-year note. Both are worth about 8 bps of implied repo. For a note that is months away there is nothing to compare with.
+- **Coupon:** that yield, rounded down to 1/8.
+- **Nothing comes from a later day,** not even the issue date. A test takes all later prices, coupons, and issues
+  away and gets the same value.
+- **Only a clear gain counts:** more than 25 bps above the best issued bond. If not, the value is `observed`.
+- **Not in the 20Y and 30Y.** A new bond has a long maturity and is not the cheapest there. A test version changed only two days
+  of the 20Y, in April 2024, and both were false.
+
+**The evidence.** If it is right, the basis must not jump when the note is issued. And it should be close to the basis of
+the nearer contract, which has another basket and does not wait for that note:
+
+| | 2Y | 10Y |
+|---|---|---|
+| Days on which a new note becomes the cheapest | 17 | 52 |
+| Median size of the jump then, issued bonds only (bps) | 40.3 | 17.8 |
+| Median size of the jump then, with the unissued note | 8.9 | 7.2 |
+| Largest jump, issued bonds only | 186 | 265 |
+| Largest jump, with the unissued note | 40 | 38 |
+| Days with an unissued note, nearer contract still the front one | 124 | 212 |
+| Median basis on these days, issued bonds only | -119.7 | -34.8 |
+| Median basis on these days, with the unissued note | -45.0 | 17.8 |
+| Median basis on these days, nearer contract | -32.2 | 5.6 |
+
+**The 2Y before 2006 rests on this.** In 2004 and 2005 an unissued 2-year note is the best choice on 96% and 97% of the days.
+The median basis is -152 and -142 bps with issued notes only, and -44 and -45 bps with the unissued one. So the
+deep 2Y basis of these two years in the main series is not a mispricing that anybody could trade. In 2006 it is 45% of the days, in
+2008 11%, and in all other years less than 1%. In the 10Y it is 4 to 20% of the days in 2014, 2015, 2018, 2019, and 2022 to 2024.
+The 5Y never needs one.
+
+**The limit of 25 bps was chosen with this data.** The best of several estimates is too high on average: when a note
+that was used is issued, the 10Y basis falls by 9 bps in the median (it rises by 5 bps in the 2Y). A limit keeps small gains out, which are mostly this error. It
+hardly matters for averages, but it does for the number of days, and for the 10Y median in 2015, 2018, 2024, and 2025 (up to 9 bps):
+
+| Limit (bps) | None | 15 | **25** | 40 | Issued only |
+|---|---|---|---|---|---|
+| Days with an unissued note, 2Y | 727 | 446 | **383** | 339 | 0 |
+| Days with an unissued note, 10Y | 885 | 433 | **222** | 101 | 0 |
+| Mean absolute basis, 2Y (bps) | 20.8 | 20.9 | **21.1** | 21.3 | 28.1 |
+| Mean absolute basis, 10Y (bps) | 35.0 | 34.8 | **34.7** | 34.8 | 36.2 |
+| Median basis 2025, 10Y (bps) | 13.5 | 8.3 | **4.7** | 4.4 | 4.4 |
+| Median size of the jump at a new issue, 2Y (bps) | 7.2 | 7.7 | **8.9** | 9.9 | 40.3 |
+| Median size of the jump at a new issue, 10Y (bps) | 8.5 | 8.3 | **7.2** | 8.3 | 17.8 |
+| Daily moves of more than 50 bps, 2Y | 18 | 18 | **22** | 27 | 21 |
+| Daily moves of more than 50 bps, 10Y | 26 | 26 | **26** | 29 | 37 |
+
+The limit also makes the series switch: 20 of the 222 days in the 10Y and 4 of the 383 in the 2Y stand alone, just above it.
+
+`ctd_cusip` is empty on days with an unissued note, because nobody knew the CUSIP. `ctd_maturity` has the date.
+
+### The front contract and the net basis
+
+The roll is by the calendar: 5 business days before the first delivery day, without holidays. A day without a price of the front
+contract stays empty and does not take the next contract. Two bond holidays with open futures are left out (October 10 and November 11,
+2011: a new futures price and an old bond price). A third one, June 11, 2004, is still in the main series.
+
+`front_contract` has issued bonds only. In the last weeks of a quarter it already is the next contract, so the problem of the
+unissued notes is there too, mostly in the 2Y until 2006.
+
+The net basis is for the front contract, because it is a trader's number and traders are in that contract. The
+deferred one is often not traded at all. For any contract the net basis is the spread times price and days left, with the opposite sign, so for the
+deferred contract it would only repeat `observed`. It is for the same bond and day as `front_contract`, financed at OIS.
+
+### How often the cheapest bond changes
+
+We count changes of the best bond that last three days or more, over the life of a contract (from the day it is the
+deferred one until 5 business days before its delivery month). In the 10Y there were 0.4 per contract in 2004-2008, 2.8 in 2017-2019, none in
+2020-2021, 2.0 in 2022-2023, and 5.3 in 2024-2025 (six contracts), of which 1.8 were to a new note. In 2024-2025 the best bond of a day was
+the final one on 43% of the days in the 10Y, 50% in the 30Y, and 74% in the 20Y; in the 2Y and 5Y it was on all days. So the choice of the bond matters
+more now, and mostly for the longer contracts.
+
+### Not built: a version adjusted for the options
+
+The Fed's note and Fleckenstein and Longstaff also add back what the short's right to change the bond later is worth. That needs a model
+of future yields. We tried one with parallel shifts of the curve, and there is nothing in our data to check it against, so it is not in the file. The 20Y
+and 30Y basis, far below zero since 2022, may therefore be partly the price of this option.
+
 ## Tests
 
-`uv run pytest` checks five things. Tests that need the licensed data are skipped if the
+`uv run pytest` checks six things. Tests that need the licensed data are skipped if the
 files in `_data/` are missing.
 
 - **The code** (`test_calc_basis_*.py`, `test_pipeline.py`): made-up contracts and bonds with
@@ -475,6 +598,8 @@ files in `_data/` are missing.
   days in the data that we looked at one by one, both the ones that go and the ones that stay.
 - **The basket and the choice of the bond** (`test_deliverable_bonds.py`, `test_bond_choice.py`): bonds next to each limit
   of the rules, wrong CRSP prices that must not win, Bloomberg's bonds and factors, and the prices in the delivery month.
+- **The other ways to calculate the basis** (`test_basis_versions.py`): which notes come next and at what price, that nothing
+  comes from a later day, the jumps on issue days, the roll of the front contract, and the net basis by hand.
 - **The input** (`test_inputs.py`): the right contract in each file, the calendar, the
   deliverable maturities, conversion factors by the exchange's formula, bond prices against
   CRSP, the implied repo against the net basis, and OIS against the policy rate.
@@ -510,7 +635,13 @@ delivery calendar, the coupon dates, and the smoothing were changed later (see t
 repo, this implementation is research code and its correctness is not guaranteed.
 
 The Bloomberg-method code is ported from the `basis_treas_sf` pipeline in
-the ftsfr monorepo.
+the ftsfr monorepo. The outlier rule and the interpolation of OIS there follow the replication project of
+**Haoshu (Harry) Wang** and **Guanyu (James) Chen**
+([FINM-32900-Final-Projcet-12](https://github.com/haoshuwang712123/FINM-32900-Final-Projcet-12)).
+
+The net basis as the forward price minus the futures price times the factor, and the reading of its change as the profit of
+the position, follow **Mark Hendricks'** notes for FINM 37500
+([Treasury Futures](https://github.com/MarkHendricks/finm-fiderivs-2025)).
 
 ## References
 

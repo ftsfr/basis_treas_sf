@@ -215,6 +215,30 @@ def task_calc_crsp():
     }
 
 
+def task_calc_versions():
+    """Put several ways to calculate the basis side by side."""
+    return {
+        "actions": ["python src/calc_basis_versions.py"],
+        "file_dep": [
+            "src/calc_basis_versions.py",
+            "src/calc_basis_bloomberg.py",
+            "src/calc_basis_delivery_adjusted.py",
+            "src/deliverable_bonds.py",
+            "src/format_bbg_basis_treas_sf.py",
+            "src/pull_crsp_treasury.py",
+            DATA_DIR / "crsp_treasury_notes_bonds.parquet",
+            DATA_DIR / "ois.parquet",
+            *FUTURES_FILES,
+            DATA_DIR / "basis_treas_sf_adj.parquet",
+            DATA_DIR / "basis_treas_sf_bbg.parquet",
+            DATA_DIR / "basis_days_left_out.parquet",
+        ],
+        "targets": [DATA_DIR / "treasury_sf_basis_versions.parquet"],
+        "verbosity": 2,
+        "task_dep": ["calc_bbg", "calc_adj"],
+    }
+
+
 def task_format_ftsfr():
     """Create FTSFR standardized datasets (both methods)."""
     return {
@@ -261,11 +285,12 @@ def task_test():
             DATA_DIR / "basis_days_left_out.parquet",
             DATA_DIR / "bond_and_delivery_day.parquet",
             DATA_DIR / "treasury_sf_basis_crsp.parquet",
+            DATA_DIR / "treasury_sf_basis_versions.parquet",
             DATA_DIR / "ftsfr_treasury_sf_basis.parquet",
             DATA_DIR / "ftsfr_treasury_sf_basis_bbg.parquet",
         ],
         "verbosity": 2,
-        "task_dep": ["compare_to_papers", "calc_crsp"],
+        "task_dep": ["compare_to_papers", "calc_crsp", "calc_versions"],
     }
 
 

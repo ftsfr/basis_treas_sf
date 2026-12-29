@@ -211,6 +211,30 @@ def accrued_interest(
     return coupon_rate / 2 * (on - previous).dt.days / (following - previous).dt.days
 
 
+def _price_function(coupon_rate: pd.Series, maturity: pd.Series, settlement: pd.Series):
+    """The dirty price as a function of the yield (decimal, semiannual)."""
+    n = _last_coupon_number(maturity, settlement)
+    previous, following = _coupon_date(maturity, n), _coupon_date(maturity, n - 1)
+    days = (following - previous).dt.days
+    wait = ((following - settlement).dt.days / days).to_numpy()
+    coupon, n = coupon_rate.to_numpy() / 2, n.to_numpy()
+
+    def value(y):
+        discount = 1 / (1 + y / 2)
+        annuity = (1 - discount**n) / (1 - discount)
+        return discount**wait * (coupon * annuity + 100 * discount ** (n - 1))
+
+    return value
+
+
+def clean_price(
+    coupon_rate: pd.Series, maturity: pd.Series, settlement: pd.Series, yield_bps: pd.Series
+) -> pd.Series:
+    """The clean price at a yield to maturity (not zero)."""
+    dirty = _price_function(coupon_rate, maturity, settlement)(yield_bps.to_numpy() / 10_000)
+    return dirty - accrued_interest(coupon_rate, maturity, settlement)
+
+
 def add_yields(df: pd.DataFrame, price: str = "crsp_price") -> pd.DataFrame:
     """Yield to maturity (bps, semiannual) and price value of a basis point (points).
 
@@ -218,19 +242,10 @@ def add_yields(df: pd.DataFrame, price: str = "crsp_price") -> pd.DataFrame:
     and settlement one business day after ``Date``.
     """
     settlement, maturity = _settlement_date(df["Date"]), df["maturity"]
-    n = _last_coupon_number(maturity, settlement)
-    previous, following = _coupon_date(maturity, n), _coupon_date(maturity, n - 1)
-    days = (following - previous).dt.days
-    wait = ((following - settlement).dt.days / days).to_numpy()
-    coupon, n = df["coupon_rate"].to_numpy() / 2, n.to_numpy()
+    value = _price_function(df["coupon_rate"], maturity, settlement)
     dirty = (
         df[price] + accrued_interest(df["coupon_rate"], maturity, settlement)
     ).to_numpy()
-
-    def value(y):
-        discount = 1 / (1 + y / 2)
-        annuity = (1 - discount**n) / (1 - discount)
-        return discount**wait * (coupon * annuity + 100 * discount ** (n - 1))
 
     def slope(y):
         return (value(y + 1e-6) - value(y - 1e-6)) / 2e-6
@@ -435,6 +450,16 @@ def sudden_yield_move(
     return pd.Series(distance(0) - pd.DataFrame(before).median().to_numpy(), df.index)
 
 
+def usable_days(futures_df: pd.DataFrame) -> pd.DataFrame:
+    """The futures days with all inputs, with delivery month and settlement date."""
+    needed = ["clean_price", "futures_price", "fut_ctd_cusip", "fut_dlv_dt_first", "fut_dlv_dt_last"]
+    days = futures_df.dropna(subset=needed).sort_values("Date")
+    return days.assign(
+        delivery_month=days["fut_dlv_dt_first"].dt.to_period("M").dt.to_timestamp(),
+        settlement_date=_settlement_date(days["Date"]),
+    )
+
+
 def bond_candidates(
     futures_df: pd.DataFrame,
     bonds: pd.DataFrame,
@@ -451,13 +476,7 @@ def bond_candidates(
       repo. (Without CRSP price of Bloomberg's bond: against the one named before.) If
       not, it is no candidate on that day, and the others are.
     """
-    days = futures_df.dropna(
-        subset=["clean_price", "futures_price", "fut_ctd_cusip", "fut_dlv_dt_first", "fut_dlv_dt_last"]
-    ).sort_values("Date")
-    days = days.assign(
-        delivery_month=days["fut_dlv_dt_first"].dt.to_period("M").dt.to_timestamp(),
-        settlement_date=_settlement_date(days["Date"]),
-    )
+    days = usable_days(futures_df)
     named = days.merge(bond_terms(bonds), left_on="fut_ctd_cusip", right_on="cusip")
     named = named[is_deliverable(named, tenor)].assign(factor=lambda d: d["fut_cnvs_factor"])
 
@@ -519,6 +538,7 @@ def best_choice(candidates: pd.DataFrame, tenor: str) -> pd.DataFrame:
     columns = [
         "tenor", "implied_repo_bps", "optimal_delivery_date", "holding_period_days",
         "cusip", "factor", "clean_price", "futures_price", "fut_ctd_cusip",
+        "coupon_rate", "maturity", "settlement_date", "delivery_month",
     ]  # fmt: skip
     # What the bond that Bloomberg names would give
     named = df[df["cusip"] == df["fut_ctd_cusip"]].set_index("Date")["implied_repo_bps"]
@@ -546,18 +566,30 @@ def load_bonds_with_yields(data_dir: Path = DATA_DIR) -> pd.DataFrame:
     return add_yields(bonds[enough].reset_index(drop=True))
 
 
-def calc_choices(data_dir: Path = DATA_DIR) -> pd.DataFrame:
-    """``calc_implied_repo_for_tenor`` for all tenors, one below the other."""
-    bonds = load_bonds_with_yields(data_dir)
-    futures = {tenor: load_futures_inputs(tenor, data_dir) for tenor in TENOR_YEARS}
-    gaps = pd.DataFrame(
-        {t: price_gap(df.drop_duplicates("Date"), bonds) for t, df in futures.items()}
-    )
+def load_futures_and_gaps(
+    bonds: pd.DataFrame, data_dir: Path = DATA_DIR, leg: int = 2
+) -> dict[str, tuple[pd.DataFrame, pd.Series]]:
+    """By tenor: the futures inputs, and the median ``price_gap`` of the other contracts."""
+    futures = {
+        tenor: load_futures_inputs(tenor, data_dir, leg).drop_duplicates("Date")
+        for tenor in TENOR_YEARS
+    }
+    gaps = pd.DataFrame({tenor: price_gap(df, bonds) for tenor, df in futures.items()})
+    return {t: (df, gaps.drop(columns=t).median(axis=1)) for t, df in futures.items()}
+
+
+def calc_choices(
+    data_dir: Path = DATA_DIR, leg: int = 2, bonds: pd.DataFrame | None = None
+) -> pd.DataFrame:
+    """``calc_implied_repo_for_tenor`` for all tenors, one below the other.
+
+    ``leg``: 2 for the first-deferred contract, 1 for the front contract.
+    """
+    if bonds is None:
+        bonds = load_bonds_with_yields(data_dir)
     choices = []
-    for tenor, df in futures.items():
+    for tenor, (df, other_gap) in load_futures_and_gaps(bonds, data_dir, leg).items():
         print(f">> Choosing the bond and the delivery day for {tenor}...")
-        other_gap = gaps.drop(columns=tenor).median(axis=1)
-        df = df.drop_duplicates("Date")
         choices.append(calc_implied_repo_for_tenor(df, bonds, tenor, other_gap))
     return pd.concat(choices)
 

@@ -155,6 +155,64 @@
           "ds": "timestamp",
           "y": "float"
         }
+      },
+      {
+        "kind": "Dataframe",
+        "version": "chartbook/v1",
+        "id": "ftsfr/basis_treas_sf:treasury_sf_basis_versions",
+        "ref": {
+          "scope": "ftsfr",
+          "pipeline": "basis_treas_sf",
+          "kind": "dataframe",
+          "name": "treasury_sf_basis_versions"
+        },
+        "pipeline": "ftsfr/basis_treas_sf",
+        "location": {
+          "kind": "file",
+          "path": "./_data/treasury_sf_basis_versions.parquet"
+        },
+        "content_hash": "sha256:0e33387c2525e366fb943dfa8fd8d6c58b28c78c3f6d85e68b24821f1d2a1eb1",
+        "size_bytes": 1311213,
+        "date_col": "ds",
+        "as_of": "2025-05-30",
+        "rows": {
+          "2004-03-23/2004-12-31": "sha256:609542d9d3861d79ef6059bd8d5feef3ec31cbe927b9107545c1cbc29f6788d6",
+          "2005-01-03/2005-12-30": "sha256:2d8c3ee5733e0727cae7229596f654fe5c1681a8b33ed736ed6cf606890742af",
+          "2006-01-03/2006-12-29": "sha256:9dbed06f4c50e7b4a489aac2bc93f0ff27571c8fb9e08efb65303062be9ca4d4",
+          "2007-01-02/2007-12-31": "sha256:ecc5375cebcecb6934ec4cde59190e83de2e0d0e1a840c9edb5bbb42e2ec45d0",
+          "2008-01-02/2008-12-31": "sha256:dcd33d40dc6ef91a8b0c45dd4f657cd20cb6a3d8427cce8727d3b7a3139cb40a",
+          "2009-01-02/2009-12-31": "sha256:8d17667138291ad0b0495ce59cc20460da1c034e0658d35904b9e46fc4a377c7",
+          "2010-01-04/2010-12-31": "sha256:7c6b0f3451d760246a5fb0e6ecbb3ed695babf04e5569f1d14989b6271f32a9d",
+          "2011-01-03/2011-12-30": "sha256:96507396b759263bd27ae04d2c7bb3d68cfea0ec0f12696fe4ba8bc8cc328a85",
+          "2012-01-03/2012-12-31": "sha256:7dc3c233838a1d2ca78166a806e6397afe3fa21a17a0fab5ba87218b8337a390",
+          "2013-01-02/2013-12-31": "sha256:b1fb0e03a6462bf07479e0a98717adcde2d8a7b1620e6380381e019f99f9a2d7",
+          "2014-01-02/2014-12-31": "sha256:237b62cf2a02fb858b32f596a11e3647011693b78795adcfd5c24eb70a3ae4e6",
+          "2015-01-02/2015-12-31": "sha256:4b46c368bd8f4a90da80257728e43ce84c63b9b573080a4ba54030ebd30f2684",
+          "2016-01-04/2016-12-30": "sha256:fc9c4399dd57f7db210955f3aa5b21b8dff9512c7ebd036c0dd85ffe6b4d9237",
+          "2017-01-03/2017-12-29": "sha256:996fb29200b61dec01da412f9c9b5d0cd2fa60c7a45a0df16b961ccb85ff4b3b",
+          "2018-01-02/2018-12-31": "sha256:3b6eb25476121f08e4d6d619fcba79ea0ee774d5373141b675d4a54447df1261",
+          "2019-01-02/2019-12-31": "sha256:69759bc186bb8ad03880a82bd6ea111a581f257b9d9d33dc78284d58eb10a36c",
+          "2020-01-02/2020-12-31": "sha256:747177e89985e88001ffca237a5d597aea1d25af966184f9dc3abdd220e1b42e",
+          "2021-01-04/2021-12-31": "sha256:2ab0f2d826f91bbf535bde557b660ac91aa4ed1e20aa0ca347894131c783062b",
+          "2022-01-03/2022-12-30": "sha256:d4cd0c227c3dcf2a06722447006b42af14f28a4605f10835ad17f528587bcb1a",
+          "2023-01-03/2023-12-29": "sha256:21d1631305530f825e66727f52b570734043523f145b1d407878419d8fcab5c3",
+          "2024-01-02/2024-12-31": "sha256:7a4abf5d75fbcf8eb10d4491582ea53d13f0a6d5cf6fc11a86f988a38393dab1",
+          "2025-01-02/2025-05-30": "sha256:ebdeb9c3d254b646209e44ee62e133b838316da3e7094082745cf609b57222c2"
+        },
+        "row_count": 25022,
+        "column_kinds": {
+          "ds": "timestamp",
+          "tenor": "text",
+          "observed": "float",
+          "with_unissued": "float",
+          "uses_unissued": "bool",
+          "ctd_cusip": "text",
+          "ctd_maturity": "timestamp",
+          "paper": "float",
+          "front_contract": "float",
+          "front_net_basis_32nds": "float",
+          "front_delivery_month": "timestamp"
+        }
       }
     ]
   }

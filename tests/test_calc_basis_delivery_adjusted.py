@@ -5,7 +5,8 @@ Adapted from the test suite by George Lord and Max Zhalilo
 (https://github.com/maxz073/p10_Siriwardane_et_al_2026): contract date
 helpers, the IRR formula, and OIS interpolation; plus the bond calendar, the
 coupon schedule, the delivery-timing option, and checks that no value depends
-on later data (only whether a day is kept does, through the outlier rule). The last tests use the files in _data and skip without them.
+on later data (only whether a day is kept does, through the outlier rule).
+The last tests use the files in _data and skip without them.
 """
 
 import warnings
@@ -154,6 +155,7 @@ def _inputs(coupon_rate, futures_price, clean_price=100.0, maturity="2045-11-15"
         {
             "Date": [pd.Timestamp("2025-02-03")],
             "px_last": [futures_price],
+            "futures_price": [futures_price],
             "fut_ctd_cusip": ["912810AA"],
             "fut_cnvs_factor": [0.9],
             "clean_price": [clean_price],
@@ -169,6 +171,25 @@ def _inputs(coupon_rate, futures_price, clean_price=100.0, maturity="2045-11-15"
         }
     )
     return futures, bonds
+
+
+def test_futures_price_is_the_one_at_the_time_of_the_bond_price(tmp_path):
+    """FUT_PX before August 25, 2008, PX_LAST from then on. The bond price always comes
+    from PX_LAST, as in Bloomberg's gross basis."""
+    pd.DataFrame(
+        {
+            "Date": pd.to_datetime(["2008-08-21", "2008-08-22", "2008-08-25"]),
+            "PX_LAST": 110.0,
+            "FUT_PX": [111.0, np.nan, 111.0],
+            "CURRENT_CONTRACT_MONTH_YR": "DEC 08",
+            "FUT_CNVS_FACTOR": 0.9,
+            "FUT_CTD_CUSIP": "912810AA",
+            "FUT_CTD_GROSS_BASIS": 32.0,
+        }
+    ).to_parquet(tmp_path / "treasury_10y_2.parquet", index=False)
+    out = load_futures_inputs("10Y", tmp_path)
+    assert np.allclose(out["futures_price"], [111, np.nan, 110], equal_nan=True)
+    assert np.allclose(out["clean_price"], 100.0)
 
 
 def test_optimal_delivery_is_late_when_carry_is_positive():
@@ -357,7 +378,8 @@ def test_reproduces_bloomberg_implied_repo_on_last_delivery_day(tenor):
     assert (error > 0.5).mean() < 0.02
 
     best = calc_implied_repo_for_tenor(futures, bonds, tenor)["implied_repo_bps"]
-    assert (best - ours).min() > -1e-6
+    fixed = implied_repo_on_last_delivery_day(futures, bonds, "futures_price")
+    assert (best - fixed).min() > -1e-6
 
 
 def test_accrued_interest_matches_crsp():

@@ -10,7 +10,9 @@ Pipeline stages:
 5. calc_adj: basis using delivery-timing-adjusted implied repo (corrected
    method, following Lord and Zhalilo)
 6. format_ftsfr: FTSFR standardized long-format datasets (both methods)
-7. generate_charts, run_notebooks, generate_pipeline_site
+7. compare_to_papers: our numbers next to Table 1 of Siriwardane et al.
+8. test: checks of the inputs, the code, and the datasets
+9. generate_charts, run_notebooks, generate_pipeline_site
 """
 
 import os
@@ -208,6 +210,39 @@ def task_format_ftsfr():
         ],
         "verbosity": 2,
         "task_dep": ["calc_bbg", "calc_adj"],
+    }
+
+
+def task_compare_to_papers():
+    """Write our numbers next to Table 1 of Siriwardane, Sunderam, and Wallen."""
+    return {
+        "actions": ["python src/compare_to_papers.py"],
+        "file_dep": [
+            "src/compare_to_papers.py",
+            DATA_DIR / "ftsfr_treasury_sf_basis.parquet",
+            DATA_DIR / "ftsfr_treasury_sf_basis_bbg.parquet",
+        ],
+        "targets": [OUTPUT_DIR / "table_1.csv"],
+        "verbosity": 2,
+        "task_dep": ["format_ftsfr"],
+    }
+
+
+def task_test():
+    """Check the input data, the code and the finished datasets."""
+    return {
+        "actions": ["python -m pytest -q"],
+        "file_dep": [
+            *sorted(Path("src").glob("*.py")),
+            *sorted(Path("tests").glob("*.py")),
+            *FUTURES_FILES,
+            DATA_DIR / "ois.parquet",
+            DATA_DIR / "crsp_treasury_ctd.parquet",
+            DATA_DIR / "ftsfr_treasury_sf_basis.parquet",
+            DATA_DIR / "ftsfr_treasury_sf_basis_bbg.parquet",
+        ],
+        "verbosity": 2,
+        "task_dep": ["compare_to_papers"],
     }
 
 

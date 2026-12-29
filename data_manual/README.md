@@ -5,5 +5,5 @@ pipeline.
 
 - `treasury_sf_implied_rf.dta` (optional; do not commit it): the
   Siriwardane, Sunderam, and Wallen reference series for the Treasury
-  spot-futures spread. When present, `src/test_replication.py` compares the pipeline outputs against
+  spot-futures spread. When present, `tests/test_replication.py` compares the pipeline outputs against
   it; when absent, those tests skip.

@@ -50,6 +50,7 @@ BLOOMBERG_AVAILABLE = _check_bloomberg_terminal()
 BASE_DIR = chartbook.env.get_project_root()
 DATA_DIR = BASE_DIR / "_data"
 OUTPUT_DIR = BASE_DIR / "_output"
+DATAFRAME_DOCS = sorted(Path("docs_src/dataframes").glob("*.md"))
 OS_TYPE = "nix" if platform.system() != "Windows" else "windows"
 
 TENORS = [2, 5, 10, 20, 30]
@@ -304,6 +305,8 @@ def task_test():
         "file_dep": [
             *sorted(Path("src").glob("*.py")),
             *sorted(Path("tests").glob("*.py")),
+            "chartbook.toml",
+            *DATAFRAME_DOCS,
             *FUTURES_FILES,
             DATA_DIR / "ois.parquet",
             DATA_DIR / "crsp_treasury_notes_bonds.parquet",
@@ -383,6 +386,7 @@ def task_generate_pipeline_site():
         "actions": ["chartbook docs build -f"],
         "file_dep": [
             "chartbook.toml",
+            *DATAFRAME_DOCS,
             "README.md",
             *notebook_files,
             OUTPUT_DIR / "treasury_sf_basis.html",

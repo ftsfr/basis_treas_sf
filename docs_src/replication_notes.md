@@ -44,8 +44,7 @@ $$
 
 with settlement-to-delivery period $d_1$ (Act/360), intervening coupon
 $I_c$ reinvested over $d_2$, and accrued interest $A_b$/$A_e$ at
-settlement/delivery. (Full variable definitions and conventions are in the
-data dictionaries in `chartbook.toml`.)
+settlement/delivery. ("Definitions and conventions" below has every term.)
 
 ### The arbitrage
 
@@ -170,6 +169,39 @@ and equals their series within 0.2 bps on every common day. Their appendix
 (A.1.4, fn. 3) describes the OIS leg as the average of the 3- and 6-month
 rates; their code interpolates to the contract's maturity, and so does this
 pipeline.
+
+## Definitions and conventions
+
+The terms of the implied repo rate, for a trade on day $t$:
+
+| Symbol | Meaning |
+|---|---|
+| $F$ | Futures price of the first-deferred contract at the time of the bond price: `PX_LAST`, and `FUT_PX` before August 25, 2008 |
+| $CF$ | Conversion factor by the formula of the exchange (equal to `FUT_CNVS_FACTOR` for Bloomberg's bond) |
+| $P$ | Clean price. Bloomberg's bond: `PX_LAST` times $CF$, plus `FUT_CTD_GROSS_BASIS`/32. The others: CRSP mid price, moved in yield by the gap between Bloomberg and CRSP for Bloomberg's bond |
+| $A_b$, $A_e$ | Accrued interest on the settlement day and on the delivery day, Act/Act: half the coupon rate times the share of the coupon period that has passed |
+| $I_c$ | Coupons paid after settlement and by the delivery day, half the coupon rate each |
+| $d_1$, $d_2$ | Days from settlement to delivery, and from the coupon to delivery, over 360 |
+
+- **Settlement** is one business day after the trade.
+- **Delivery days.** The first is the first business day of the delivery month. The last is the last business day of the month for TY, US and WN, and the
+  third business day of the next month for TU and FV (for FV from the June 2006 contract on). Two more days are tried if they fall between them: the coupon
+  date of the bond and the weekday before it.
+- **Coupon dates** step back from the maturity date in half-years, because CRSP does not give them. A bond that matures at a month-end pays at month-ends. A
+  coupon is dated on its nominal day, also on a weekend.
+- **OIS.** Main series: linear in days between the rates of the day, at the days from settlement to delivery. The file on hand has 1, 2, 3, 6 and 12
+  months. The pull script also asks for 4, 5 and 9 months, and the code uses them if they are there. Bloomberg method: linear between the 1-week, 1-, 3-, 6- and 12-month rates, at the days from the trade to the end of the delivery month.
+- **The authors' outlier rule** (`basis_bloomberg` only). A value is dropped if its distance from the median of the other values within 45 days before and after is at least 10
+  times the average distance of those values from their own medians.
+- **Not included:** the value of changing the bond later, the end-of-month and wildcard options, and unscheduled market closings in the calendar.
+
+| Series | Contract | Bonds that can be delivered |
+|---|---|---|
+| 2Y | TU (2-year note) | 1 year 9 months to 2 years |
+| 5Y | FV (5-year note) | 4 years 2 months to 5 years 3 months |
+| 10Y | TY (10-year note) | 6.5 to 10 years, and below 8 years from the June 2023 contract on |
+| 20Y | US (classic bond) | At least 15 years, and below 25 years from the March 2011 contract on |
+| 30Y | WN (Ultra Bond) | At least 25 years |
 
 ## Comparison with Table 1 of the paper
 

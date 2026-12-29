@@ -12,10 +12,10 @@ Pipeline stages:
    (building on Lord and Zhalilo)
    calc_crsp: the same without Bloomberg's bond fields, to compare
 5. calc_versions: treasury_sf_basis, with the main series and the versions above
-6. format_ftsfr: the main series in the FTSFR long format
+6. format: the main series in the FTSFR long format
 7. compare_to_papers: our numbers next to Table 1 of Siriwardane et al.
 8. test: checks of the inputs, the code, and the datasets
-9. generate_charts, run_notebooks, generate_pipeline_site
+9. run_notebooks, generate_charts, generate_pipeline_site
 """
 
 import os
@@ -272,7 +272,7 @@ def task_calc_versions():
     }
 
 
-def task_format_ftsfr():
+def task_format():
     """Create the FTSFR standardized dataset (the main series)."""
     return {
         "actions": ["python src/create_ftsfr_datasets.py"],
@@ -321,25 +321,7 @@ def task_test():
             DATA_DIR / "ftsfr_treasury_sf_basis.parquet",
         ],
         "verbosity": 2,
-        "task_dep": ["compare_to_papers", "format_ftsfr"],
-    }
-
-
-def task_generate_charts():
-    """Generate charts for the Treasury cash-futures basis."""
-    return {
-        "actions": ["python src/plot_figures.py"],
-        "file_dep": [
-            "src/plot_figures.py",
-            DATA_DIR / "treasury_sf_basis.parquet",
-        ],
-        "targets": [
-            OUTPUT_DIR / "treasury_sf_basis.html",
-            OUTPUT_DIR / "treasury_sf_basis_bbg.html",
-            OUTPUT_DIR / "treasury_sf_basis_comparison.html",
-        ],
-        "verbosity": 2,
-        "task_dep": ["calc_versions"],
+        "task_dep": ["compare_to_papers", "format"],
     }
 
 
@@ -382,6 +364,24 @@ def task_run_notebooks():
             "clean": True,
             "task_dep": ["calc_versions"],
         }
+
+
+def task_generate_charts():
+    """Generate charts for the Treasury cash-futures basis."""
+    return {
+        "actions": ["python src/plot_figures.py"],
+        "file_dep": [
+            "src/plot_figures.py",
+            DATA_DIR / "treasury_sf_basis.parquet",
+        ],
+        "targets": [
+            OUTPUT_DIR / "treasury_sf_basis.html",
+            OUTPUT_DIR / "treasury_sf_basis_bbg.html",
+            OUTPUT_DIR / "treasury_sf_basis_comparison.html",
+        ],
+        "verbosity": 2,
+        "task_dep": ["calc_versions"],
+    }
 
 
 def task_generate_pipeline_site():

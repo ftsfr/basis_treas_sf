@@ -95,6 +95,7 @@ def deferred_contract_traded(df: pd.DataFrame, column: str, label: str) -> pd.Se
         "Days on which the deferred contract did not trade are KEPT; the paper "
         "drops them. The 30Y is affected most (Jan 2010-Feb 2020: 2,523 days "
         "against the paper's 1,734, mean absolute spread 13.7 bps against 11). "
+        "The delivery-adjusted method drops the placeholder prices among them. "
         "Run pull_bbg_basis_treas_sf.py on a Bloomberg Terminal to get the field.",
         stacklevel=2,
     )

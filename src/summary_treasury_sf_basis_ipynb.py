@@ -36,9 +36,12 @@
 #    (financing cost exceeds coupon income), the short can prefer to deliver
 #    *early*, and the fixed-date assumption understates the implied repo.
 #
-# Outliers are removed from both series with the authors' rule. Both still
-# contain days on which the deferred contract did not trade; the paper drops
-# them (see "Known open difference" in docs_src/replication_notes.md).
+# The Bloomberg series is cleaned with the authors' outlier rule. From the
+# delivery-adjusted series we take out only days with bad input data, for example
+# placeholder prices after a roll; large values with good data stay (see "Bad data
+# in the main series" in docs_src/replication_notes.md). Both series still contain
+# days on which the deferred contract did not trade; the paper drops them (see
+# "Known open difference" in the same file).
 
 # %%
 import matplotlib.pyplot as plt
@@ -128,8 +131,8 @@ plt.show()
 # The corrected method records the holding period implied by the winning
 # delivery date. Sawtooth jumps between the start and the end of the
 # delivery window are the delivery option switching between early delivery
-# (negative carry) and late delivery (positive carry). Outliers and untraded
-# days are not removed from this file.
+# (negative carry) and late delivery (positive carry). Days with bad data and
+# untraded days are not removed from this file.
 
 # %%
 holding = pd.read_parquet(DATA_DIR / "holding_period_days.parquet").set_index("Date")

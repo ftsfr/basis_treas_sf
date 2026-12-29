@@ -63,6 +63,12 @@ def ois(data):
 
 
 @pytest.fixture(scope="session")
+def left_out(data):
+    """The days that are not in the delivery-adjusted file: Date, tenor, reason, basis."""
+    return pd.read_parquet(data("basis_days_left_out.parquet"))
+
+
+@pytest.fixture(scope="session")
 def basis(data):
     """The two published files, days in rows and tenors in columns."""
     from compare_to_papers import load_basis

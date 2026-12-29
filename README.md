@@ -50,15 +50,15 @@ has revised its data.
 
 - **Positive means that futures are rich:** buying the bond and selling the future earns more than OIS.
 - **20Y is the classic bond contract (US)** and 30Y the Ultra Bond contract (WN).
-- **Days without trading are still included.** Siriwardane, Sunderam and Wallen drop the days on which the contract did not trade. The Bloomberg files behind our data lack the volume field, so this filter is not applied. It matters most for the 30Y.
-- **Outliers are removed** with the authors' rule, which looks 45 days ahead.
+- **Some days without trading are still included.** Siriwardane, Sunderam and Wallen drop the days on which the contract did not trade. The Bloomberg files behind our data lack the volume field, so this filter is not applied. Our main version leaves out the placeholder prices that Bloomberg shows after a contract roll. It matters most for the 30Y.
+- **Large values stay if the data behind them are good.** Our main version leaves out only days with a wrong price or a wrong bond. The Bloomberg version uses the authors' outlier rule, which looks 45 days ahead.
 - **Take care with March 2020.** The sign of the 20Y and 30Y basis in that month depends on the source of the bond price.
 
 ## Method
 
 The basis is `implied repo rate - OIS`, for the second-nearest quarterly contract (TU, FV, TY, US, WN) and its cheapest-to-deliver bond. The person who is short the future chooses the delivery date, so we take the date with the highest implied repo rate. Bloomberg fixes the last delivery day, which understates the rate when early delivery is better, as in 2022-2024.
 
-The notes explain the trade, the formulas and the outlier rule.
+The notes explain the trade, the formulas, the checks for bad data, and each difference from the paper.
 
 ## Data sources
 

@@ -170,22 +170,22 @@ def task_calc_bbg():
 def task_calc_adj():
     """Calculate the basis using delivery-adjusted implied repo (corrected).
 
-    The intermediate implied-repo file keeps outliers and untraded days; only
-    the basis file is cleaned.
+    The intermediate implied-repo file keeps the days with bad data and the
+    untraded days; only the basis file is cleaned.
     """
     return {
         "actions": ["python src/calc_basis_delivery_adjusted.py"],
         "file_dep": [
             "src/calc_basis_delivery_adjusted.py",
-            "src/calc_basis_bloomberg.py",
             "src/format_bbg_basis_treas_sf.py",
             "src/pull_crsp_treasury.py",
             DATA_DIR / "crsp_treasury_ctd.parquet",
             DATA_DIR / "ois.parquet",
-            *[f for f in FUTURES_FILES if "y_2" in f.name],
+            *FUTURES_FILES,
         ],
         "targets": [
             DATA_DIR / "basis_treas_sf_adj.parquet",
+            DATA_DIR / "basis_days_left_out.parquet",
             DATA_DIR / "implied_repo_delivery_adjusted.parquet",
             DATA_DIR / "holding_period_days.parquet",
             DATA_DIR / "ois_at_holding_period.parquet",
@@ -238,6 +238,7 @@ def task_test():
             *FUTURES_FILES,
             DATA_DIR / "ois.parquet",
             DATA_DIR / "crsp_treasury_ctd.parquet",
+            DATA_DIR / "basis_days_left_out.parquet",
             DATA_DIR / "ftsfr_treasury_sf_basis.parquet",
             DATA_DIR / "ftsfr_treasury_sf_basis_bbg.parquet",
         ],

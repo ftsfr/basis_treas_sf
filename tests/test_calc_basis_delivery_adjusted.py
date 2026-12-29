@@ -5,7 +5,7 @@ Adapted from the test suite by George Lord and Max Zhalilo
 (https://github.com/maxz073/p10_Siriwardane_et_al_2026): contract date
 helpers, the IRR formula, and OIS interpolation; plus the bond calendar, the
 coupon schedule, the delivery-timing option, and checks that no value depends
-on later data (only whether a day is kept does, through the outlier rule).
+on later data. The checks for bad data have their own file, test_bad_data.py.
 The last tests use the files in _data and skip without them.
 """
 
@@ -16,6 +16,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from calc_basis_bloomberg import rolling_outlier_flag
 from calc_basis_delivery_adjusted import (
     TENOR_YEARS,
     _coupon_date,
@@ -235,7 +236,11 @@ def test_implied_repo_is_never_below_the_last_delivery_day_value():
 
 
 def _write_raw_files(folder: Path, dates, volume=None):
-    """Raw files as the two pulls save them, with random synthetic prices."""
+    """Raw files as the two pulls save them, with random synthetic prices.
+
+    The front contract moves with the deferred one, at a slightly different distance
+    every day, so that no price is a placeholder.
+    """
     n = len(dates)
     rng = np.random.default_rng(0)
     futures = pd.DataFrame(
@@ -251,13 +256,19 @@ def _write_raw_files(folder: Path, dates, volume=None):
     )
     if volume is not None:
         futures["PX_VOLUME"] = volume
+    futures["FUT_PX"] = futures["PX_LAST"]
+    front = futures[["Date", "PX_LAST", "FUT_PX"]].copy()
+    front["CURRENT_CONTRACT_MONTH_YR"] = "JUN 25"
+    front["PX_LAST"] += 0.5 + 0.01 * (np.arange(n) % 3)
     for years in TENOR_YEARS.values():
         futures.to_parquet(folder / f"treasury_{years}y_2.parquet", index=False)
+        front.to_parquet(folder / f"treasury_{years}y_1.parquet", index=False)
     pd.DataFrame(
         {
             "tcusip": ["912810AA"],
             "caldt": [dates[0]],
             "coupon_rate": [4.0],
+            "clean_price": [99.0],
             "tmatdt": [pd.Timestamp("2032-05-31")],
         }
     ).to_parquet(folder / "crsp_treasury_ctd.parquet", index=False)
@@ -276,11 +287,7 @@ def _spread(folder: Path) -> pd.DataFrame:
 
 @pytest.mark.filterwarnings("ignore:NO VOLUME FILTER")
 def test_no_value_depends_on_later_data(tmp_path):
-    """Cutting the input after day t leaves every value up to t unchanged.
-
-    Before outliers are removed; whether a day is kept depends on the 45 days
-    after it.
-    """
+    """Cutting the input after day t leaves every value up to t unchanged."""
 
     def before_cleaning():
         implied_repo, holding = calc_irr(tmp_path)
@@ -311,20 +318,22 @@ def test_days_without_deferred_volume_are_dropped(tmp_path):
     assert list(out.dropna().index) == list(dates[[0, 2, 4, 5]])
 
 
-@pytest.mark.parametrize("untraded_noise, last_day_kept", [(True, True), (False, False)])
-def test_outliers_go_first_then_untraded_days(tmp_path, untraded_noise, last_day_kept):
-    """Same rule and order as in the Bloomberg method."""
-    dates = pd.bdate_range("2025-03-24", periods=10)
-    volume = [1.0, 0.0] * 4 + [1.0, 1.0]
-    _write_raw_files(tmp_path, dates, volume=volume)
-    basis = np.array([0.0, 100, 1, -100, 0, 100, 1, -100, 0, 60])
-    if not untraded_noise:
-        basis[[1, 3, 5, 7]] = [0, 1, 0, 1]
-    holding = pd.DataFrame({t: 150.0 for t in TENOR_YEARS}, index=dates)
-    ois = calc_ois_at_holding_period(holding, tmp_path)
-    out = calc_arbitrage_spread(ois.add(basis, axis=0), holding, tmp_path)
-    assert out.notna().iloc[-1].tolist() == [last_day_kept] * 5
-    assert out.iloc[:-1].notna().sum().tolist() == [5] * 5
+@pytest.mark.filterwarnings("ignore:NO VOLUME FILTER")
+def test_a_large_value_with_good_inputs_stays(tmp_path):
+    """The size of the basis is no reason to drop a day; the authors' rule would."""
+    dates = pd.bdate_range("2025-03-24", periods=30)
+    _write_raw_files(tmp_path, dates)
+    for years in TENOR_YEARS.values():
+        path = tmp_path / f"treasury_{years}y_2.parquet"
+        df = pd.read_parquet(path)
+        df["FUT_CTD_GROSS_BASIS"] = 10.0 + 0.1 * (np.arange(30) % 2)
+        df.loc[15, "FUT_CTD_GROSS_BASIS"] = 90.0
+        df.to_parquet(path, index=False)
+    out = _spread(tmp_path)
+    assert out.notna().all().all()
+    one = pd.DataFrame({"Date": dates, "Tenor": 1, "arb": out["10Y"].to_numpy()})
+    flagged = rolling_outlier_flag(one, "Tenor", "Date", "arb")["bad_price"]
+    assert list(dates[flagged]) == [dates[15]]
 
 
 def test_missing_volume_field_keeps_all_days_and_warns():

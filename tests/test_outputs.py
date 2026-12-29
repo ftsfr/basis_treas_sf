@@ -39,11 +39,15 @@ def test_file_format(data, name):
 
 @pytest.mark.parametrize("name", ["adjusted", "bbg"])
 def test_no_year_loses_its_days(basis, name):
-    """The outlier rule removes a few days, not a period. A year has about 250."""
+    """The cleaning removes a few days, not a period. A year has about 250.
+
+    Placeholder prices are most common in the 30Y and the 2Y: up to 60 and 35 days a year.
+    """
     count = basis[name].loc["2009":"2024"].groupby(lambda day: day.year).count()
-    assert (count.drop(columns="30Y") >= 238).all().all()
-    assert (count.loc[2010:, "30Y"] >= 242).all()
-    assert basis[name]["30Y"].first_valid_index() == pd.Timestamp("2010-01-11")
+    enough = {"bbg": (238, 242), "adjusted": (215, 190)}[name]
+    assert (count.drop(columns="30Y") >= enough[0]).all().all()
+    assert (count.loc[2011:, "30Y"] >= enough[1]).all()
+    assert basis[name]["30Y"].first_valid_index() < pd.Timestamp("2010-02-01")
 
 
 # --- Table 1 of Siriwardane, Sunderam, and Wallen ----------------------------------------
@@ -66,16 +70,18 @@ def test_table_1(basis, name, tenor):
     assert abs(ours["ar1"] - paper["ar1"]) < 0.05
 
 
-@pytest.mark.parametrize("name", ["adjusted", "bbg"])
-def test_table_1_ultra_bond(basis, name):
+def test_table_1_ultra_bond(basis):
     """A third of its days have no trade; the paper drops them and we cannot yet.
 
-    They have stale prices, so our mean and spread are too high, but not by much.
+    They have stale prices, so our mean is too high in the Bloomberg series, which keeps
+    them all. Without the placeholder prices it is within the paper's rounding and error.
     """
-    ours = table_1(basis[name]).loc["30Y"]
-    assert 11 < ours["mean"] < 15
-    assert abs(ours["median"] - 9) < 1.5
-    assert ours["days"] > 2_500
+    bbg, adjusted = (table_1(basis[name]).loc["30Y"] for name in ("bbg", "adjusted"))
+    assert 13 < bbg["mean"] < 15 and bbg["days"] > 2_500
+    assert abs(adjusted["mean"] - 11) < 1.5
+    assert 2_200 < adjusted["days"] < 2_400
+    for ours in (bbg, adjusted):
+        assert abs(ours["median"] - 9) < 1.5
 
 
 @pytest.mark.parametrize("name", ["adjusted", "bbg"])

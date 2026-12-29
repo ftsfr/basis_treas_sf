@@ -1,5 +1,29 @@
 # Changelog
 
+## December 29, 2026
+
+**Bad data instead of outliers** (delivery-adjusted series only; the Bloomberg series does not change).
+The authors' outlier rule is gone from the main series. It dropped real days, such as 15 days of the 10Y in 2022-2023,
+and missed wrong prices. Four checks of the input data take its place: placeholder prices after a roll,
+first prices that the next one corrects, `FUT_PX` of another time of the day (before August 25, 2008),
+and a bond that is not the cheapest to deliver. Of the 48 days that the old rule dropped, 29 are still out and 19 are back.
+The reasons for each are in the replication notes ("Bad data in the main series").
+
+| | 2Y | 5Y | 10Y | 20Y | 30Y |
+|---|---|---|---|---|---|
+| Days, whole sample, before | 4,964 | 5,215 | 5,274 | 5,295 | 3,834 |
+| Days, whole sample, now | 4,781 | 5,082 | 5,237 | 5,233 | 3,423 |
+| Mean absolute basis (bps), whole sample, before | 30.6 | 24.6 | 35.8 | 28.4 | 34.4 |
+| Mean absolute basis (bps), whole sample, now | 31.2 | 24.4 | 36.2 | 28.4 | 29.8 |
+| Days, January 2010 to February 2020, before | 2,536 | 2,534 | 2,538 | 2,537 | 2,523 |
+| Days, January 2010 to February 2020, now | 2,474 | 2,504 | 2,517 | 2,521 | 2,300 |
+| Mean absolute basis (bps), January 2010 to February 2020, before | 13.7 | 12.5 | 18.8 | 16.7 | 13.7 |
+| Mean absolute basis (bps), January 2010 to February 2020, now | 13.8 | 12.5 | 18.8 | 16.7 | 11.8 |
+| Paper, Table 1 | 13 | 12 | 18 | 17 | 11 |
+
+The file has 23,756 rows, before 24,582. No value that is in both files changes. A new file,
+`_data/basis_days_left_out.parquet`, lists the days that are left out, with the reason.
+
 ## December 28, 2026
 
 **The futures price before August 25, 2008** (delivery-adjusted series only). Bloomberg's

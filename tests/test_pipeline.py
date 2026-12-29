@@ -50,7 +50,9 @@ def datasets(tmp_path_factory):
             }
         )
         second.to_parquet(folder / f"treasury_{tenor}y_2.parquet", index=False)
-        first = second.assign(CURRENT_CONTRACT_MONTH_YR="JUN 25", FUT_IMPLIED_REPO_RT=1.0)
+        first = second.assign(
+            CURRENT_CONTRACT_MONTH_YR="JUN 25", FUT_IMPLIED_REPO_RT=1.0, PX_LAST=price + 0.5
+        )
         first.to_parquet(folder / f"treasury_{tenor}y_1.parquet", index=False)
     # OIS in percent: 3 + days / 365, and 0.01 more on each later day
     ois = {c: 3 + d / 365 + 0.01 * np.arange(10) for c, d in OIS_DAYS.items()}
@@ -58,6 +60,7 @@ def datasets(tmp_path_factory):
     pd.DataFrame(
         {
             "tcusip": ["912810AA"], "caldt": [DATES[0]], "coupon_rate": [0.0],
+            "clean_price": [90.0],
             "tmatdt": [pd.Timestamp("2050-05-15")],
         }
     ).to_parquet(folder / "crsp_treasury_ctd.parquet", index=False)

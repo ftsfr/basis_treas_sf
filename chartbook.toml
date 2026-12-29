@@ -148,19 +148,28 @@ $$
 
 ### Cleaning
 
+- **Only days with bad input data are left out**, never a day because its value is
+  large. The authors' outlier rule is not used here; it is used in
+  `ftsfr_treasury_sf_basis_bbg`. Four checks (days left out in the whole sample):
+  1. Placeholder price after a roll (784 days, 418 of them in the 30Y): the
+     distance to the front contract has not moved since the roll, and there was no
+     trade (no `FUT_PX`) or the distance is zero.
+  2. First price after a roll that the next one corrects by more than 40 bps of
+     implied repo (14 days). Known only on the day of the correction.
+  3. Before August 25, 2008: `FUT_PX` does not move with the front contract, by
+     more than 40 bps (74 days). The last trade was at another time.
+  4. Bloomberg changes to a bond that is not the cheapest to deliver, by more than
+     40 bps (2 days).
+- Each value uses only that day's data; there is no smoothing. Apart from check 2,
+  whether a day is kept is known on that day.
+- The 10Y is 100-270 bps below zero for some days after most rolls of 2022-2023.
+  These values are real (see the replication notes).
 - **No volume filter yet.** The paper drops days on which the deferred
   contract did not trade (`PX_VOLUME`). The cached Bloomberg files lack this
-  field, so those days are kept, and isolated spikes remain, mostly in the 30Y.
-  The filter applies by itself after the next Bloomberg pull (see the README).
-- Each value uses only that day's data; there is no smoothing. Outliers are then
-  removed with the authors' rule, whose window reaches 45 days ahead, so whether
-  a day is kept is not known in real time. A day is dropped when its distance
-  from the median of the other days within 45 calendar days is at least 10 times
-  the mean distance of those days, each measured from its own median. This drops
-  45 days in total. Several are 10Y days of 2022-2023 that are not bad ticks (see
-  the README).
+  field, so such days are kept if they are not placeholders, mostly in the 30Y.
+  The filter applies by itself after the next Bloomberg pull.
 - Files built before December 2026 used CRSP bond prices and a 5-day centered
-  median. The README explains why this changed and by how much.
+  median. The changelog says why this changed and by how much.
 
 ### Series
 
@@ -239,8 +248,9 @@ docs = """
 ## Treasury Cash-Futures Basis (Bloomberg Implied Repo)
 
 Daily Treasury cash-futures basis in basis points, using Bloomberg's own
-implied repo field. This is the \"old\" method; it is retained for comparison
-with the delivery-adjusted series (`ftsfr_treasury_sf_basis`).
+implied repo field and the cleaning rule of Siriwardane, Sunderam, and Wallen. It
+shows how close we get to the paper with its own method. Our main series is
+`ftsfr_treasury_sf_basis`; the replication notes list each difference and the reason.
 
 ### Columns
 
@@ -285,8 +295,8 @@ $$
   distance from the median of the other days within +/- 45 days is at least 10
   times the mean distance of those days, each measured from its own median. The
   window reaches 45 days ahead, so whether a day is kept is not known in real
-  time. Several dropped 10Y days of 2022-2023 are not bad ticks (see the
-  README).
+  time. Several dropped 10Y days of 2022-2023 are not bad ticks, so the main
+  series (`ftsfr_treasury_sf_basis`) does not use this rule.
 - **No volume filter yet.** The paper drops days on which the deferred
   contract did not trade (`PX_VOLUME`), which the cached Bloomberg files lack.
   The 30Y is affected most: January 2010-February 2020 has 2,523 days with a

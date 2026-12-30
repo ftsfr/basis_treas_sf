@@ -2,6 +2,11 @@
 
 ## December 29, 2026
 
+**Back to the outlier rule of the paper** (all versions but `basis_bloomberg`, which always had it). It replaces our own checks for bad prices, with a
+limit of 40 bps that we had chosen ourselves. The mean absolute basis of the main series rises by 0.1 to 0.2 bps in each tenor. 78 days come back,
+11 go, and 21 change by more than 10 bps, some of them because of a wrong price in CRSP. The file now has 22,442 rows, before 22,375. See "Outliers" in the
+replication notes. The entries below describe the files before this change.
+
 **Two files instead of four, and a new main series.** `ftsfr_treasury_sf_basis` now counts notes that are not issued yet, if they are better
 than all issued bonds by more than 25 bps. The futures price already reflects such a note, so without it the basis was far too low
 until the issue day. 585 values change, all of them up; the days are the same.

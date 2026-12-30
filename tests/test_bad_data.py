@@ -1,9 +1,9 @@
 """
-The checks that take days out of the delivery-adjusted series.
+The days that are taken out of the delivery-adjusted series.
 
-A check may look only at the inputs: is this a market price, does it go with the bond
-price. The first part has made-up prices with known answers. The second part looks at days
-in the real data that we examined one by one.
+As in the paper: days without a trade, and outliers by the authors' rule. Then the days
+without a market price. The first part has made-up prices with known answers. The second
+part looks at days in the real data that we examined one by one.
 """
 
 import numpy as np
@@ -11,11 +11,9 @@ import pandas as pd
 import pytest
 
 from calc_basis_delivery_adjusted import (
-    MAX_PRICE_ERROR,
     SAME_TIME_START,
     TENOR_YEARS,
-    corrected_first_prices,
-    fut_px_at_another_time,
+    is_outlier,
     placeholder_days,
 )
 from compare_to_papers import TENORS
@@ -68,58 +66,16 @@ def test_no_placeholder_check_when_fut_px_is_the_price():
     assert out.tolist() == [False] * 4 + [True] * 4
 
 
-# --- A first price that the next one corrects ---------------------------------------------
+# --- The authors' outlier rule --------------------------------------------------------------
 
 
-def _corrected(distance, basis, bps=100.0):
-    index = DAYS
-    return corrected_first_prices(
-        _prices(distance), pd.Series(basis, index, dtype=float), pd.Series(bps, index)
-    ).tolist()
-
-
-def test_first_prices_go_when_the_next_one_corrects_them():
-    """The futures price is 0.8 points too high for two days, 80 bp of implied repo."""
-    distance = [1, 1, 0.2, 0.2, 1, 1, 1, 1]
-    basis = [5, 5, 85, 86, 6, 5, 6, 5]
-    assert _corrected(distance, basis) == [False, False, True, True] + [False] * 4
-
-
-def test_a_jump_that_is_not_in_the_basis_is_no_error_of_ours():
-    """The front price made the jump: the basis of the deferred contract does not react."""
-    assert not any(_corrected([1, 1, 0.2, 1, 1, 1, 1, 1], [5, 5, 6, 6, 5, 5, 6, 5]))
-
-
-def test_small_corrections_and_later_jumps_stay():
-    small = MAX_PRICE_ERROR / 100 - 0.01
-    assert not any(_corrected([1, 1, 1 - small, 1, 1, 1, 1, 1], [5, 5, 44, 5, 5, 5, 5, 5]))
-    assert not any(_corrected([1, 1, 1, 1.1, 0.2, 1, 1, 1], [5, 5, 5, -5, 85, 5, 5, 5]))
-
-
-# --- FUT_PX before August 25, 2008 ---------------------------------------------------------
-
-
-def _early(change, day, front_change=0.0):
-    """FUT_PX of the deferred contract differs by ``change`` on one day."""
-    days = pd.DatetimeIndex([day])
-    df = _prices([0.5], days=days, contracts=["JUN 08"])
-    df["front_contract"] = "MAR 08"
-    df["deferred_FUT_PX"] += change
-    df["front_FUT_PX"] += front_change
-    return fut_px_at_another_time(df, pd.Series(100.0, days)).iloc[0]
-
-
-def test_fut_px_must_move_with_the_front_contract():
-    assert _early(0.6, "2008-01-16") and _early(-0.6, "2008-01-16")
-    assert not _early(0.3, "2008-01-16")
-    # A move of the whole market between the two times of the day is no error
-    assert not _early(0.6, "2008-01-16", front_change=0.5)
-
-
-def test_the_front_contract_is_a_yardstick_until_the_fifth_delivery_day():
-    """March 2008: deliveries from Monday the 3rd. From the 10th hardly anybody trades it."""
-    assert _early(0.6, "2008-03-07") and not _early(0.6, "2008-03-10")
-    assert not _early(0.6, "2008-08-25")
+def test_a_value_far_from_those_around_it_is_an_outlier():
+    """Ten times the usual distance, by Date. The rule itself is tested with the paper's method."""
+    days = pd.bdate_range("2017-03-20", periods=30)
+    spread = pd.Series(10 + np.arange(30) % 3, days, dtype=float)
+    assert not is_outlier(spread).any()
+    spread.iloc[15] = 60
+    assert list(days[is_outlier(spread)]) == [days[15]]
 
 
 # --- Days in the data that we looked at one by one ----------------------------------------
@@ -149,15 +105,18 @@ def _reason(left_out, tenor, day):
         ("5Y", "2004-06-11", "bond market closed"),
         ("10Y", "2004-06-11", "bond market closed"),
         ("20Y", "2004-06-11", "bond market closed"),
-        # First price 0.6 to 1.1 points off, against the front contract on the next day
-        ("20Y", "2014-03-24", "first price corrected"),
-        ("20Y", "2021-09-22", "first price corrected"),
-        ("30Y", "2024-12-20", "first price corrected"),
+        # First price 1.1 points off, against the front contract on the next day
+        ("20Y", "2014-03-24", "outlier"),
+        ("20Y", "2021-09-22", "outlier"),
+        ("30Y", "2024-12-20", "outlier"),
         # FUT_PX 0.7 and 0.8 points above PX_LAST while the front contract did not move
-        ("5Y", "2005-03-22", "FUT_PX at another time"),
-        ("20Y", "2006-07-03", "FUT_PX at another time"),
-        # The old outlier rule missed this one: +129 bp between days near -110
-        ("5Y", "2008-03-04", "FUT_PX at another time"),
+        ("5Y", "2005-03-22", "outlier"),
+        ("20Y", "2006-07-03", "outlier"),
+        # A wrong price in CRSP: all bonds but Bloomberg's look cheap, or a single one
+        ("30Y", "2022-03-21", "outlier"),
+        ("20Y", "2024-04-22", "outlier"),
+        ("20Y", "2024-04-29", "outlier"),
+        ("2Y", "2011-08-02", "outlier"),
     ],
 )
 def test_bad_days_are_left_out(basis, left_out, tenor, day, reason):
@@ -172,13 +131,17 @@ def _seven_year_note_days(raw):
     return df[df["FUT_CTD_CUSIP"].isin(old_notes)]
 
 
-def test_the_10y_blocks_of_2022_and_2023_are_there(raw, bonds, basis, left_out):
-    """100 to 270 bp below zero, and real: the contract traded on each of these days, both
-    futures prices agree, and the bond price is CRSP's up to the time of the day."""
+def test_the_10y_blocks_of_2022_and_2023_are_real(raw, bonds, basis, left_out):
+    """100 to 275 bp below zero: the contract traded on each of these days, both futures
+    prices agree, and the bond price is CRSP's up to the time of the day. The authors' rule
+    takes some of them out of the series with issued bonds only, and none out of the main one,
+    where the next note is in the basket."""
     blocks = _seven_year_note_days(raw)
-    value = basis["adjusted"]["10Y"].reindex(blocks.index)
-    assert len(blocks) == 38 and value.notna().all()
-    assert value.between(-275, -100).all()
+    issued_only = basis["adjusted"]["10Y"].reindex(blocks.index)
+    out = left_out[(left_out["tenor"] == "10Y") & (left_out["reason"] == "outlier")]
+    assert len(blocks) == 38 and basis["main"]["10Y"].reindex(blocks.index).notna().all()
+    assert set(blocks.index[issued_only.isna()]) == set(out["Date"]) and len(out) == 16
+    assert issued_only.dropna().between(-275, -100).all() and out["basis"].between(-275, -100).all()
     assert blocks["FUT_PX"].notna().all()
     assert (blocks["FUT_PX"] - blocks["PX_LAST"]).abs().max() < 0.35
     crsp = bonds.set_index(["tcusip", "caldt"])["clean_price"]
@@ -187,12 +150,12 @@ def test_the_10y_blocks_of_2022_and_2023_are_there(raw, bonds, basis, left_out):
     assert (price - crsp).abs().max() < 0.25
 
 
-def test_the_blocks_end_with_a_new_bond_and_not_with_a_new_futures_price(raw, basis):
+def test_the_blocks_end_with_a_new_bond_and_not_with_a_new_futures_price(raw, choice, ois_at_delivery):
     """When the next 7-year note becomes the CTD, the basis jumps to about zero, but the
     distance between the two contracts moves by less than 0.1 points."""
     blocks = _seven_year_note_days(raw)
     distance = (raw[10, 1]["PX_LAST"] - raw[10, 2]["PX_LAST"]).dropna()
-    value = basis["adjusted"]["10Y"].dropna()
+    value = (choice.loc["10Y"]["implied_repo_bps"] - ois_at_delivery["10Y"]).dropna()
     for _, days in blocks.groupby("CURRENT_CONTRACT_MONTH_YR"):
         last = days.index[-1]
         after = value.index[value.index > last][0]
@@ -201,10 +164,12 @@ def test_the_blocks_end_with_a_new_bond_and_not_with_a_new_futures_price(raw, ba
 
 
 def test_a_new_two_year_note_is_no_error(raw, basis):
-    """March 31, 2005: the CTD changes to the note issued that day and the basis rises by 75 bp.
-    The same bond gives the same implied repo on the next days, when the contract is the
-    front one."""
-    assert "2005-03-31" in basis["adjusted"]["2Y"].dropna().index
+    """March 31, 2005: the CTD changes to the note issued that day and the basis with issued
+    bonds only rises by 75 bp, so the authors' rule drops it there. The same bond gives the
+    same implied repo on the next days, when the contract is the front one. The main series
+    keeps the day."""
+    assert "2005-03-31" in basis["main"]["2Y"].dropna().index
+    assert "2005-03-31" not in basis["adjusted"]["2Y"].dropna().index
     today = raw[2, 2].loc["2005-03-31"]
     later = raw[2, 1].loc["2005-04-01":"2005-04-06"]
     assert set(later["FUT_CTD_CUSIP"]) == {today["FUT_CTD_CUSIP"]}
@@ -237,12 +202,11 @@ def test_good_first_prices_stay(basis):
         assert abs(value[day] - near.median()) < 5
 
 
-def test_left_out_and_published_days_add_up(basis, left_out, data):
+def test_left_out_and_published_days_add_up(basis, left_out, ois_at_delivery, data):
     """Each day with an implied repo and OIS is in one of the two files."""
     repo = pd.read_parquet(data("implied_repo_delivery_adjusted.parquet")).set_index("Date")
-    ois = pd.read_parquet(data("ois_at_holding_period.parquet")).set_index("Date")
     for tenor in TENORS:
-        days = (repo[tenor] - ois[tenor]).dropna().index
+        days = (repo[tenor] - ois_at_delivery[tenor]).dropna().index
         out = left_out.loc[left_out["tenor"] == tenor, "Date"]
         assert out.is_unique
         assert set(days) == set(out) ^ set(basis["adjusted"][tenor].dropna().index)

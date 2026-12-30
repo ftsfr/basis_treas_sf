@@ -49,9 +49,9 @@ Max Zhalilo (https://github.com/maxz073/p10_Siriwardane_et_al_2026), file
 appendix of Siriwardane, Sunderam, and Wallen (2023), "Segmented Arbitrage".
 Differences from their code are listed in docs_src/replication_notes.md.
 
-Days on which the contract did not trade and days with bad input data are left out
-(``find_days_to_leave_out``). The checks look at the inputs, never at the size of the
-basis: a large value with good inputs stays.
+Days are left out as in the paper (``find_days_to_leave_out``): those on which the contract
+did not trade, and outliers by the authors' rule. So are the few days without a market price
+of the futures contract or of the bonds.
 
 Inputs (from DATA_DIR):
 - ``treasury_{tenor}y_2.parquet``: first-deferred futures contract data
@@ -63,7 +63,7 @@ Inputs (from DATA_DIR):
 
 Outputs (saved under DATA_DIR):
 - ``implied_repo_delivery_adjusted.parquet``: IRR by tenor (bps). Like the
-  next three files it still has the days with bad data and the untraded days.
+  next three files it still has the outliers and the untraded days.
 - ``bond_and_delivery_day.parquet``: which bond and which day are the best choice,
   next to the bond that Bloomberg names
 - ``holding_period_days.parquet``: optimal holding period by tenor (days)
@@ -82,6 +82,7 @@ import numpy as np
 import pandas as pd
 
 from settings import config
+from calc_basis_bloomberg import rolling_outlier_flag
 import format_bbg_basis_treas_sf
 from deliverable_bonds import deliverable_bonds, is_deliverable, load_bonds
 from format_bbg_basis_treas_sf import DELIVERY_DAY, SETTLEMENT_DAY
@@ -117,14 +118,6 @@ OIS_LABEL_DAYS = {
 # First day on which Bloomberg's CTD price moves with PX_LAST. Before it, the
 # bond price is taken at the time of FUT_PX.
 SAME_TIME_START = pd.Timestamp("2008-08-25")
-
-# A mistake in an input that moves the implied repo by more than this many bps is
-# taken as bad data. In every tenor, 99% of the normal daily changes of the price
-# distance between the two contracts are smaller.
-MAX_PRICE_ERROR = 40
-
-# A CRSP price is compared with this many earlier days
-DAYS_OF_COMPARISON = 5
 
 _MONTH_ABBR = {
     "JAN": 1, "FEB": 2, "MAR": 3, "APR": 4, "MAY": 5, "JUN": 6,
@@ -429,30 +422,6 @@ def price_gap(futures_df: pd.DataFrame, bonds: pd.DataFrame) -> pd.Series:
     return gap.set_axis(df["Date"]).dropna()
 
 
-def sudden_yield_move(
-    df: pd.DataFrame, reference: pd.Series, bonds: pd.DataFrame
-) -> pd.Series:
-    """How far the yield of a bond moved against the ``reference`` bond (bps).
-
-    Against the median of the last five days on which CRSP has both. A wrong price in
-    CRSP, for either bond, shows as a sudden move. Uses no later data.
-    """
-    used = bonds[bonds["cusip"].isin(set(df["cusip"]) | set(reference.dropna()))]
-    table = used.pivot(index="Date", columns="cusip", values="yield_bps")
-    day = table.index.get_indexer(df["Date"])
-    bond = table.columns.get_indexer(df["cusip"])
-    other = table.columns.get_indexer(reference)
-    yields = table.to_numpy()
-
-    def distance(days_ago):
-        known = (day >= days_ago) & (bond >= 0) & (other >= 0)
-        gap = yields[day - days_ago, bond] - yields[day - days_ago, other]
-        return np.where(known, gap, np.nan)
-
-    before = [distance(k) for k in range(1, DAYS_OF_COMPARISON + 1)]
-    return pd.Series(distance(0) - pd.DataFrame(before).median().to_numpy(), df.index)
-
-
 def usable_days(futures_df: pd.DataFrame) -> pd.DataFrame:
     """The futures days with all inputs, with delivery month and settlement date."""
     needed = ["clean_price", "futures_price", "fut_ctd_cusip", "fut_dlv_dt_first", "fut_dlv_dt_last"]
@@ -474,29 +443,17 @@ def bond_candidates(
     - The bond that Bloomberg names has Bloomberg's price.
     - The others have CRSP's price plus the day's ``price_gap``. If CRSP has no price of
       Bloomberg's bond (5 days), the gap is ``other_gap``, that of the other contracts.
-    - Another bond counts only if its CRSP price can be trusted: against Bloomberg's bond,
-      its yield has made no sudden move worth more than ``MAX_PRICE_ERROR`` bps of implied
-      repo. (Without CRSP price of Bloomberg's bond: against the one named before.) If
-      not, it is no candidate on that day, and the others are.
     """
     days = usable_days(futures_df)
     named = days.merge(bond_terms(bonds), left_on="fut_ctd_cusip", right_on="cusip")
     named = named[is_deliverable(named, tenor)].assign(factor=lambda d: d["fut_cnvs_factor"])
 
     gap = price_gap(days, bonds)
-    contract = days["current_contract_month_yr"]
-    days["reference"] = days["fut_ctd_cusip"].where(days["Date"].isin(gap.index))
-    days["reference"] = days["reference"].groupby(contract).ffill()
     if other_gap is not None:
         gap = gap.reindex(days["Date"]).fillna(other_gap)
     others = deliverable_bonds(days.drop(columns="clean_price"), bonds, tenor)
     others = others[others["cusip"] != others["fut_ctd_cusip"]]
-    move = sudden_yield_move(others, others["reference"], bonds)
-    years = (others["fut_dlv_dt_last"] - others["settlement_date"]).dt.days / 360
-    price_of_move = move.abs() * others["dv01"] / others["crsp_price"] / years * 10_000
-    others["clean_price"] = (
-        others["crsp_price"] + others["Date"].map(gap) * others["dv01"]
-    ).where(price_of_move <= MAX_PRICE_ERROR)
+    others["clean_price"] = others["crsp_price"] + others["Date"].map(gap) * others["dv01"]
     both = pd.concat([named, others.dropna(subset=["clean_price"])])
     return both.sort_values("Date", kind="stable").reset_index(drop=True)
 
@@ -556,7 +513,7 @@ def calc_implied_repo_for_tenor(
 ) -> pd.DataFrame:
     """IRR per date for one tenor, with the best bond and delivery day.
 
-    Days with bad futures prices and untraded days are still in it;
+    Outliers and untraded days are still in it;
     ``calc_arbitrage_spread`` removes them.
     """
     return best_choice(bond_candidates(futures_df, bonds, tenor, other_gap), tenor)
@@ -708,84 +665,11 @@ def placeholder_days(prices: pd.DataFrame) -> pd.Series:
     return since_roll & (prices.index >= SAME_TIME_START)
 
 
-def corrected_first_prices(
-    prices: pd.DataFrame, spread: pd.Series, bps_per_point: pd.Series
-) -> pd.Series:
-    """True for the first price(s) after a roll if the next one corrects them.
-
-    The distance to the front contract stays the same from the roll on and then
-    jumps by more than ``MAX_PRICE_ERROR``, and at least half of the jump goes
-    into the basis. (If not, the front price or the bond price made the jump.)
-    This is known only on the day of the jump.
-    """
-    bad = pd.Series(False, index=prices.index)
-    df = pd.DataFrame(
-        {
-            "contract": prices["deferred_contract"],
-            "distance": _distance_to_front(prices),
-            "spread": spread,
-            "bps": bps_per_point,
-        }
-    ).dropna()
-    for _, one in df[df.index >= SAME_TIME_START].groupby("contract"):
-        distance = one["distance"].to_numpy()
-        moved = np.flatnonzero(distance != distance[0])
-        if len(moved) == 0:
-            continue
-        n = moved[0]
-        jump = (distance[n] - distance[0]) * one["bps"].iloc[n - 1]
-        change = one["spread"].iloc[n - 1] - one["spread"].iloc[n]
-        if abs(jump) > MAX_PRICE_ERROR and change / jump > 0.5:
-            bad.loc[one.index[:n]] = True
-    return bad
-
-
-def fut_px_at_another_time(prices: pd.DataFrame, bps_per_point: pd.Series) -> pd.Series:
-    """True where FUT_PX of the deferred contract is not at the time of the bond.
-
-    Only before ``SAME_TIME_START``, when FUT_PX is the futures price. From
-    FUT_PX to PX_LAST the two contracts should move together. If not, the last
-    trade of the deferred contract was at another time. The front contract is a
-    good yardstick until the fifth business day of its delivery month; after
-    that hardly anybody trades it. Uses no later data.
-    """
-    move = {
-        leg: prices[f"{leg}_FUT_PX"] - prices[f"{leg}_PX_LAST"]
-        for leg in ("deferred", "front")
-    }
-    mismatch = (move["deferred"] - move["front"]) * bps_per_point.reindex(prices.index)
-    end = {}
-    for contract in prices["front_contract"].unique():
-        month = _parse_contract_month_yr(contract)
-        end[contract] = (
-            pd.NaT if month is None else _first_delivery_day(*month) + 5 * DELIVERY_DAY
-        )
-    front_trades = prices.index < pd.to_datetime(prices["front_contract"].map(end))
-    early = prices.index < SAME_TIME_START
-    return (mismatch.abs() > MAX_PRICE_ERROR) & front_trades & early
-
-
-def bad_data_days(
-    tenor: str,
-    spread: pd.Series,
-    holding_days: pd.Series,
-    data_dir: Path = DATA_DIR,
-) -> pd.DataFrame:
-    """Days with a wrong futures price, one column per reason."""
-    futures = load_futures_inputs(tenor, data_dir).drop_duplicates("Date")
-    prices = load_contract_prices(tenor, data_dir)
-    # What one point of the futures price is worth in the implied repo
-    futures_price = futures.set_index("Date")["futures_price"]
-    years = holding_days.reindex(futures_price.index) / 360
-    bps_per_point = 10_000 / futures_price / years
-    reasons = {
-        "placeholder": placeholder_days(prices),
-        "first price corrected": corrected_first_prices(prices, spread, bps_per_point),
-        "FUT_PX at another time": fut_px_at_another_time(prices, bps_per_point),
-    }
-    return pd.DataFrame(
-        {name: flag.reindex(spread.index, fill_value=False) for name, flag in reasons.items()}
-    )
+def is_outlier(spread: pd.Series) -> pd.Series:
+    """The authors' outlier rule on one series, by Date (``rolling_outlier_flag``)."""
+    df = spread.rename("arb").rename_axis("Date").reset_index().assign(Tenor="one")
+    flagged = rolling_outlier_flag(df, group_col="Tenor", date_col="Date", value_col="arb")
+    return flagged.set_index("Date")["bad_price"].reindex(spread.index)
 
 
 def calc_all_days(
@@ -799,20 +683,25 @@ def calc_all_days(
     return (irr_aligned - ois_aligned[irr_aligned.columns]).sort_index()
 
 
-def find_days_to_leave_out(
-    spread: pd.DataFrame, holding_period_df: pd.DataFrame, data_dir: Path = DATA_DIR
-) -> pd.DataFrame:
+def find_days_to_leave_out(spread: pd.DataFrame, data_dir: Path = DATA_DIR) -> pd.DataFrame:
     """One row per day and tenor that is left out: Date, tenor, reason, basis.
 
-    The reason is the first one that holds: no trade, closed bond market, wrong price.
+    The reason is the first one that holds. As in the authors' code, the days without a trade
+    are still there when the outlier rule compares a value with those around it.
     """
     rows = []
     for tenor in spread.columns:
         one = spread[tenor].dropna()
-        why = bad_data_days(tenor, one, holding_period_df[tenor], data_dir)
-        why.insert(0, "bond market closed", bond_market_closed(one.index, data_dir))
         traded = load_traded_days(tenor, data_dir)
-        why.insert(0, "no trade", ~traded.reindex(one.index, fill_value=False))
+        placeholder = placeholder_days(load_contract_prices(tenor, data_dir))
+        why = pd.DataFrame(
+            {
+                "no trade": ~traded.reindex(one.index, fill_value=False),
+                "bond market closed": bond_market_closed(one.index, data_dir),
+                "placeholder": placeholder.reindex(one.index, fill_value=False),
+                "outlier": is_outlier(one),
+            }
+        )
         why = why[why.any(axis=1)]
         rows.append(
             pd.DataFrame(
@@ -839,7 +728,7 @@ def calc_arbitrage_spread(
     """
     spread = calc_all_days(implied_repo_df, holding_period_df, data_dir)
     if left_out is None:
-        left_out = find_days_to_leave_out(spread, holding_period_df, data_dir)
+        left_out = find_days_to_leave_out(spread, data_dir)
     for tenor, days in left_out.groupby("tenor")["Date"]:
         spread.loc[days, tenor] = np.nan
     return spread
@@ -872,7 +761,7 @@ def main():
     )
 
     all_days = calc_all_days(implied_repo_df, holding_period_df, DATA_DIR)
-    left_out = find_days_to_leave_out(all_days, holding_period_df, DATA_DIR)
+    left_out = find_days_to_leave_out(all_days, DATA_DIR)
     left_out.to_parquet(DATA_DIR / LEFT_OUT_FILE, index=False)
     print(left_out.groupby(["reason", "tenor"]).size().unstack(fill_value=0).to_string())
 

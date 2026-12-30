@@ -159,7 +159,7 @@ differ slightly as well.
 | Futures price | At the time of the bond price: `FUT_PX` before August 25, 2008, `PX_LAST` from then on | `PX_LAST` |
 | Contract | First-deferred generic (TU2, FV2, TY2, US2, WN2) | Same |
 | Financing benchmark | OIS interpolated (linear in days) to the *optimal holding period* | OIS interpolated (piecewise linear) to contract month-end |
-| Cleaning | Days without a trade in the contract go, then days with bad input data. Large values with good data stay; no smoothing | The authors' outlier rule, then days without a trade; no filling of missing days |
+| Cleaning | The authors' outlier rule and days without a trade, as in the paper; then the few days without a market price. No filling of missing days | The authors' outlier rule, then days without a trade; no filling of missing days |
 | Bonds | All that can be delivered, also notes that will be issued before delivery if they are better by more than 25 bps | The one that Bloomberg names |
 | Output | `ftsfr_treasury_sf_basis.parquet`, column `basis` of `treasury_sf_basis.parquet` | Column `basis_bloomberg` |
 
@@ -192,7 +192,7 @@ The terms of the implied repo rate, for a trade on day $t$:
   coupon is dated on its nominal day, also on a weekend.
 - **OIS.** Main series: linear in days between the rates of the day, at the days from settlement to delivery. The file on hand has 1, 2, 3, 6 and 12
   months. The pull script also asks for 4, 5 and 9 months, and the code uses them if they are there. Bloomberg method: linear between the 1-week, 1-, 3-, 6- and 12-month rates, at the days from the trade to the end of the delivery month.
-- **The authors' outlier rule** (`basis_bloomberg` only). A value is dropped if its distance from the median of the other values within 45 days before and after is at least 10
+- **The authors' outlier rule** (all versions). A value is dropped if its distance from the median of the other values within 45 days before and after is at least 10
   times the average distance of those values from their own medians.
 - **Not included:** the value of changing the bond later, the end-of-month and wildcard options, and unscheduled market closings in the calendar.
 
@@ -207,24 +207,24 @@ The terms of the implied repo rate, for a trade on day $t$:
 ## Comparison with Table 1 of the paper
 
 Absolute basis in basis points, January 2010 to February 2020. The first rows show how close we get to the paper with its
-own method; "our series" is the main one. With issued bonds only it is the same but for the 10Y (mean 18.8, median 15.0) and the largest value of the 2Y (57.7). The days are those on which the contract traded (see "The volume filter" below).
+own method; "our series" is the main one. With issued bonds only it is the same but for the 10Y (mean 18.8, median 15.0). The days are those on which the contract traded (see "The volume filter" below).
 
 | | 2Y | 5Y | 10Y | 20Y | 30Y |
 |---|---|---|---|---|---|
 | Days, paper | 2,347 | 2,388 | 2,477 | 2,494 | 1,734 |
 | Days, Bloomberg method | 2,348 | 2,388 | 2,475 | 2,492 | 1,734 |
-| Days, our series | 2,348 | 2,389 | 2,475 | 2,491 | 1,734 |
+| Days, our series | 2,346 | 2,388 | 2,475 | 2,492 | 1,734 |
 | Mean, paper | 13 | 12 | 18 | 17 | 11 |
 | Mean, Bloomberg method | 13.2 | 12.4 | 18.6 | 16.8 | 10.5 |
-| Mean, our series | 14.1 | 12.6 | 18.2 | 16.6 | 10.6 |
+| Mean, our series | 14.1 | 12.6 | 18.2 | 16.6 | 10.7 |
 | Median, paper | 12 | 9 | 15 | 13 | 9 |
 | Median, Bloomberg method | 11.8 | 9.0 | 14.8 | 12.5 | 8.2 |
-| Median, our series | 12.3 | 9.3 | 14.6 | 12.4 | 8.3 |
+| Median, our series | 12.3 | 9.3 | 14.6 | 12.4 | 8.4 |
 | Standard deviation, paper | 9 | 11 | 15 | 14 | 10 |
 | Standard deviation, Bloomberg method | 9.0 | 10.6 | 15.1 | 14.2 | 9.8 |
 | Largest, paper | 62 | 58 | 113 | 79 | 180 |
 | Largest, Bloomberg method | 58.5 | 54.2 | 113.5 | 79.2 | 179.5 |
-| Largest, our series | 80.3 | 53.9 | 113.5 | 79.2 | 179.6 |
+| Largest, our series | 57.7 | 53.9 | 113.5 | 79.2 | 179.6 |
 
 `src/compare_to_papers.py` writes the full table, with the AR(1) coefficients, to
 `_output/table_1.csv`.
@@ -241,9 +241,8 @@ is most correct. It differs only where the data show that our choice is better:
 | Bond | Bloomberg's, the cheapest for the last date | The best one together with the date | The short chooses the bond too. In the delivery month the futures price meets the price of our bond, not of Bloomberg's (see below) |
 | Notes that are not issued yet | Not used | Used if better than all issued bonds by more than 25 bps | The futures price already reflects them. Without them the basis jumps by up to 265 bps on the issue day, although nothing happens in the market (see "Notes that are not issued yet") |
 | Futures price before August 25, 2008 | `PX_LAST` | `FUT_PX` | `PX_LAST` is from another time of the day than the bond price |
-| Unusual values | Dropped if far from the values of the 45 days before and after | Dropped only if an input is wrong | A large value can be real, and a wrong price can give a normal value. The authors' rule removes real days and misses wrong ones |
 
-Both leave out the days on which the contract did not trade.
+Both leave out outliers by the same rule, and the days on which the contract did not trade.
 
 What each choice does to the mean absolute basis (bps), one after the other:
 
@@ -253,16 +252,14 @@ What each choice does to the mean absolute basis (bps), one after the other:
 | The authors' method | 36.8 | 26.6 | 36.7 | 29.3 | 32.1 |
 | with the best delivery date | 30.7 | 24.3 | 35.1 | 28.6 | 31.4 |
 | and `FUT_PX` before August 25, 2008 | 30.5 | 24.0 | 34.9 | 27.7 | 31.4 |
-| and the best bond | 27.2 | 23.7 | 34.9 | 27.4 | 31.4 |
-| and our checks for bad data (= issued bonds only) | 27.1 | 23.5 | 35.2 | 27.3 | 30.9 |
-| and the notes that are not issued yet (= main series) | 20.7 | 23.5 | 33.7 | 27.3 | 30.9 |
+| and the best bond (= issued bonds only) | 27.2 | 23.7 | 34.9 | 27.4 | 31.1 |
+| and the notes that are not issued yet (= main series) | 20.7 | 23.7 | 33.9 | 27.4 | 31.1 |
 | **January 2010 to February 2020** | | | | | |
 | The authors' method | 13.2 | 12.4 | 18.6 | 16.8 | 10.5 |
 | with the best delivery date | 13.9 | 12.5 | 18.7 | 16.7 | 10.6 |
 | and `FUT_PX` (no effect in these years) | 13.9 | 12.5 | 18.7 | 16.7 | 10.6 |
-| and the best bond | 14.1 | 12.6 | 18.8 | 16.6 | 10.7 |
-| and our checks for bad data (= issued bonds only) | 14.1 | 12.6 | 18.8 | 16.6 | 10.6 |
-| and the notes that are not issued yet (= main series) | 14.1 | 12.6 | 18.2 | 16.6 | 10.6 |
+| and the best bond (= issued bonds only) | 14.1 | 12.6 | 18.8 | 16.6 | 10.7 |
+| and the notes that are not issued yet (= main series) | 14.1 | 12.6 | 18.2 | 16.6 | 10.7 |
 | Paper, Table 1 | 13 | 12 | 18 | 17 | 11 |
 
 How close is our series to the authors' own, on common days? The median distance is 0.05 to 0.11 bps in
@@ -313,23 +310,10 @@ auction results of TreasuryDirect.
 
 **The prices.** Bloomberg gives the price of its own bond only, at the time of the futures price. For the others
 we take the CRSP price and move its yield by the gap between Bloomberg and CRSP for Bloomberg's bond on that day
-(median below 1 bp). So CRSP only says how much the bonds differ from each other. A wrong CRSP price could now
-win the search for the best bond. Without a check this happens: on March 21, 2022 the 30Y basis would rise by
-887 bps, because CRSP has Bloomberg's bond 10 bps of yield too expensive on that day. So another bond counts
-only if its CRSP yield has not moved suddenly against Bloomberg's bond: by no more than what 40 bps of implied
-repo are worth, compared with the median of the five days before. A bond that fails is left out on that day
-only, and the others stay; Bloomberg's bond is always there with Bloomberg's price. The check removes 0.6% (2Y),
-2% (5Y), 7% (30Y), 11% (10Y), and 28% (20Y) of the bonds and days. Many of these moves are real (bonds of very
-different maturity), so sometimes we miss a better bond, and the basis is then a bit too low. With a limit of 25
-or 60 bps instead, the implied repo changes on at most 17 days in any tenor.
-
-We looked at every day on which the best bond adds more than 50 bps. Outside the 2Y since December 2022 there
-are 4 such days, and all are real: 2Y on September 30, 2022, 5Y on March 22, 2023 and on February 28, 2008, and
-30Y on May 10, 2019. On the last two Bloomberg names a bond for a single day that is 380 and 150 bps worse than
-the one before and after. In the 2Y since December 2022 the gains come in long blocks with the same bond.
-
-What remains: a single wrong price below the limit. On 29 days in all tenors together another bond is better by
-more than 15 bps for just one day. We cannot tell whether these are real.
+(median below 1 bp). So CRSP only says how much the bonds differ from each other. A wrong CRSP price can
+win the search for the best bond, because the highest implied repo wins. We rely on the outlier rule of the paper for
+this. It takes out the worst days, such as March 21, 2022, when the 30Y basis would be 810 bps because CRSP has
+Bloomberg's bond 10 bps of yield too expensive. A few wrong days pass it (see "Outliers" below).
 
 **A second route without Bloomberg's bond fields.** The column `basis_crsp_only` uses our basket, plain CRSP
 prices, and the futures price. It starts in December 2001; Bloomberg's bond fields start in 2004.
@@ -337,17 +321,15 @@ prices, and the futures price. It starts in December 2001; Bloomberg's bond fiel
 | Against issued bonds only (bps) | 2Y | 5Y | 10Y | 20Y | 30Y |
 |---|---|---|---|---|---|
 | Median distance, 2004 to August 22, 2008 | 2.1 | 2.0 | 3.0 | 2.7 | – |
-| Median distance, from August 25, 2008 | 4.4 | 8.5 | 12.5 | 23.3 | 34.8 |
-| 95% of the distances are below, from August 25, 2008 | 20 | 41 | 53 | 101 | 143 |
-| Median difference (this one is higher), from August 25, 2008 | 3.2 | 2.7 | 2.6 | 7.7 | 3.9 |
-| Median daily change, this series | 4.4 | 11.8 | 17.6 | 32.7 | 50.9 |
-| Median daily change, issued bonds only | 2.4 | 2.3 | 3.3 | 4.3 | 4.8 |
-| Days before the others start | 211 | 434 | 497 | 515 | – |
+| Median distance, from August 25, 2008 | 4.4 | 8.5 | 12.4 | 23.3 | 34.7 |
+| 95% of the distances are below, from August 25, 2008 | 20 | 41 | 52 | 100 | 141 |
+| Median difference (this one is higher), from August 25, 2008 | 3.2 | 2.7 | 2.6 | 7.7 | 3.8 |
+| Median daily change, this series | 4.5 | 11.8 | 17.6 | 32.6 | 50.4 |
+| Median daily change, issued bonds only | 2.4 | 2.3 | 3.3 | 4.4 | 5.0 |
+| Days before the others start | 216 | 463 | 570 | 573 | – |
 
 So it confirms the level of our series, also the 2Y of 2023 and 2024 (median 14 and 19 bps), but single
-days are noise from August 2008 on: PX_LAST and CRSP are of different times of the day. It has no check of the
-CRSP prices, because without Bloomberg's bond there is nothing to compare with that does not also remove real
-days.
+days are noise from August 2008 on: PX_LAST and CRSP are of different times of the day.
 
 ### The futures price before August 25, 2008
 
@@ -363,8 +345,7 @@ times in it. The evidence:
   and from 20.5 to 10.0 bps (20Y). The daily changes of the 10Y and 20Y
   basis had a correlation of 0.90, now 0.37: most of it was one common error.
 - Example: on January 23, 2008 the two 10Y futures prices are 1.25 points apart. The basis
-  was -187, +101, and -38 bps on January 22, 23, and 24. With `FUT_PX` it is -178, -142, and -164 (January 22
-  is now left out by check 4 below).
+  was -187, +101, and -38 bps on January 22, 23, and 24. With `FUT_PX` it is -178, -142, and -164.
 
 The mean hardly changes. Days without `FUT_PX` are left out (328 days of the 2Y, 79 of
 the 5Y, 8 of the 10Y, 2 of the 20Y). The contract traded on only 30 of the 2Y days, but on 57 of the 5Y days. From August 25, 2008 no value changes, so Table 1 is not affected. The
@@ -407,76 +388,50 @@ On 9 of these WRDS is wrong by the same test. The other three do not touch our s
 | March 28, 2005 | 10Y, front | 0.08 too low | The same. WRDS has the price of `FUT_PX`, which we use |
 | June 28, 2019 | 5Y, front | 0.13 higher | Last day of an expiring contract, which no series uses |
 
-### Bad data in the main series
+### Outliers
 
-After the volume filter, four checks look at the inputs of a day, never at the size of its basis
-(`find_days_to_leave_out` in `src/calc_basis_delivery_adjusted.py`). `basis_days_left_out.parquet` lists the
-days with the first reason that holds. An input error counts if it moves the implied repo by more than 40 bps. We
-chose 40 because 99% of the normal daily changes of the distance between the two contracts are
-smaller, in every tenor (19, 18, 21, 37, and 39 bps). With 30 or 50 bps instead, no mean in the period
-of Table 1 changes by more than 0.05 bps.
+**We use the rule of the paper** in all versions, as in the authors' code: a value goes if it is at least 10 times farther from the median
+of the 45 days before and after than is usual there. The rule looks ahead, so it is not known on the day. Each version is judged on its own values.
+Three kinds of days without a market price go as well, which the rule cannot know:
 
-| Days left out, whole sample | 2Y | 5Y | 10Y | 20Y | 30Y | Known on the day? |
-|---|---|---|---|---|---|---|
-| No trade | 439 | 339 | 109 | 88 | 1,185 | Yes |
-| 1. Bond market closed | 0 | 1 | 1 | 1 | 0 | Yes |
-| 2. Placeholder, a copy of the front contract's price | 2 | 0 | 2 | 1 | 2 | Yes |
-| 3. First price, corrected by the next one | 2 | 0 | 0 | 3 | 6 | No, on the day of the correction |
-| 4. `FUT_PX` of another time than the bond price | 4 | 33 | 12 | 25 | 0 | Yes |
+| Days left out with issued bonds only, whole sample | 2Y | 5Y | 10Y | 20Y | 30Y |
+|---|---|---|---|---|---|
+| No trade in the contract (as in the paper) | 439 | 339 | 109 | 88 | 1,185 |
+| Outlier (as in the paper) | 3 | 4 | 16 | 7 | 3 |
+| Bond market closed: June 11, 2004, the funeral of President Reagan | 0 | 1 | 1 | 1 | 0 |
+| Closing price of the futures contract still is a copy of the front contract's, after a roll | 2 | 0 | 2 | 1 | 2 |
 
-**1. Bond market closed.** June 11, 2004, the funeral of President Reagan. CRSP has no price and Bloomberg repeats old ones.
+`basis_days_left_out.parquet` lists the days with the first reason that holds.
 
-**2. Placeholder.** After a roll, Bloomberg often has no market price of the new deferred
-contract. It shows the price of the front contract, or keeps a fixed distance from it, for days. The volume filter removes
-almost all of these days. An example is June 22 to July 5, 2023, with a 30Y basis of -350 to -400 bps. But on July 6 and 7, two contracts and one
-contract traded, at 0.5 to 1 points above the closing price, and the closing price still was the copy. We drop a day if the price has been exactly that of
-the front contract since the roll. On 5 of the 7 days the basis is 30 to 310 bps away from the days around it. On two (2Y, July 14, 2020 and
-20Y, December 20, 2024) it is not unusual, so the price may be right.
+**What the rule gets wrong.** We looked at single days. It is a rule about the size of a value and not about its inputs, so it errs both ways:
 
-Until we had the volume, a fixed distance without a value in `FUT_PX` was a reason too. That removed 26 days on which the
-contract had traded. The 19 with a distance other than zero are back.
+- **It keeps some days with a wrong price.** Examples are the 5Y on March 4, 2008 (129 bps, between days near -100), the 10Y on February 19, 2009, and the 30Y on May 9, 2022
+  (207 bps, a wrong price in CRSP), April 1 and 2, 2024, and September 24, 2024 (first prices after a roll).
+- **With issued bonds only, it drops 16 days of the 10Y in 2022 and 2023 that are real**, and March 31, 2005 in the 2Y. The main series keeps all 17 (see below).
 
-**3. First price, corrected by the next one.** The distance to the front contract jumps by more than 40 bps
-right after the first price(s), and at least half of the jump goes into the basis. For example, on
-September 22, 2021 the 20Y contract (10 trades) was 0.6 points below the front contract, and 1.5 points on each of
-the next three days. The basis was 92 bps on that day, -19 the day before, and -8 the day after.
+**You can add checks of the inputs; it does not change much.** Until December 29, 2026 we had our own instead of the rule: we dropped a day, or a bond on a day, if a
+price looked wrong by more than 40 bps of implied repo. We chose that number ourselves, so we went back to the paper's rule. The
+difference in the main series:
 
-**4. `FUT_PX` of another time.** Before August 25, 2008 `FUT_PX` is the last trade, and a thin contract may have
-traded last at another time than the front contract. From `FUT_PX` to `PX_LAST` both should move alike.
-Where they do not, the mismatch goes into the basis nearly one for one (median 0.8 to 1.0 by tenor).
-After the fifth business day of its delivery month, the front contract is hardly traded and the mismatch says
-nothing about ours, so we do not check then.
+| | 2Y | 5Y | 10Y | 20Y | 30Y |
+|---|---|---|---|---|---|
+| Mean absolute basis (bps), whole sample, with our checks | 20.9 | 24.1 | 34.7 | 28.0 | 30.9 |
+| Mean absolute basis (bps), whole sample, with the paper's rule | 21.0 | 24.3 | 34.9 | 28.1 | 31.1 |
+| Days that change by more than 10 bps | 0 | 0 | 5 | 9 | 7 |
+| Days that come back | 6 | 30 | 12 | 25 | 5 |
+| Days that go | 4 | 1 | 0 | 4 | 2 |
 
-### The days that the authors' rule drops
-
-Until December 28, 2026 the main series used the authors' rule too. It dropped 48 days (5, 7, 18, 4, and
-14 by tenor). We looked at the inputs of each one:
-
-| | Days | Evidence |
-|---|---|---|
-| Still out: no trade | 20 | 2Y: 2013-01-02, 2018-04-02. 5Y: 2011-04-01, 2012-04-02, 2018-01-02, 2018-04-02. 10Y: 2013-12-20. 20Y: 2014-03-21. 30Y: 12 days after rolls in 2012, 2013, 2014, 2017, and 2020 |
-| Still out: copy of the front contract's price | 2 | 10Y: 2020-09-22, 23 |
-| Still out: first price corrected | 3 | 20Y: 2014-03-24, 2021-09-22. 30Y: 2024-12-20 |
-| Still out: `FUT_PX` of another time | 2 | 5Y: 2005-03-22. 20Y: 2006-07-03 |
-| Back in, with another bond | 4 | Bloomberg named a bond that was not the cheapest. 5Y: 2008-02-28. 30Y: 2019-05-10. 2Y: 2018-08-31, 2022-12-30 |
-| Back in: real | 16 | 15 days of the 10Y blocks of 2022-2023 (below). 2Y: 2005-03-31, when a new 2-year note became the cheapest bond; it gives the same implied repo on the next days |
-| Back in: not clear | 1 | 5Y: 2012-12-31 (below) |
+If single days matter to you, look at the largest daily moves first. The code of the old checks is in the Git history of
+`src/calc_basis_delivery_adjusted.py`.
 
 **The 10Y blocks of 2022-2023 are real.** After several quarterly rolls the 10Y basis with issued bonds only is 100-270 bps
 below zero for some days. Bloomberg's CTD is then an old 7-year note, until the next one is issued
 and becomes the CTD. For example, 912828YS gave a basis of about -220 bps from 2022-09-22 until
-91282CFL replaced it on 2022-09-29. On 52 days of these two years an unissued note would be better by more than 25 bps
-(220 days of the 10Y in the whole sample, and 365 of the 2Y; see "Notes that are not issued yet"). The authors' rule removes
-15 of them. The prices
-are good: the contract traded on every day (5 to 978 contracts), `FUT_PX` and `PX_LAST` agree, and the bond
+91282CFL replaced it on 2022-09-29. The prices are good: the contract traded on every day (5 to 978 contracts), `FUT_PX` and `PX_LAST` agree, and the bond
 price is within 0.25 points of CRSP's. When a block ends, the bond changes but the distance between
 the two contracts does not. The reason is that the futures price already reflects the next 7-year note,
 which is not issued yet but can be delivered: with that note in the basket the blocks are gone from the main series. So these
-values are not a profit that somebody missed. They are the basis by the definition of the paper.
-
-**Days that we keep, but do not trust fully:** 5Y and 20Y, December 31, 2012 (35 and 55 bps, normally about 12 and 16). The basis is up in both
-together, more for the longer bond. The bond market closed early, so futures and bond prices may be of different times. We have no proof.
-And 30Y, June 26, 2013 (180 bps): one of the first prices after a roll.
+values are not a profit that somebody missed.
 
 ### Prices in the delivery-adjusted method
 
@@ -542,6 +497,9 @@ years to September 2026 (from Morgan Stanley). Our data end in May 2025. The med
 
 ### Notes that are not issued yet
 
+The tables of this section were made on December 29, 2026 with our old checks for bad data, before we went back to the outlier rule of the paper. The
+rule changes the averages by 0.2 bps or less, and the number of days with an unissued note from 585 to 583.
+
 The Treasury sells 2-, 5- and 7-year notes every month and 10-year notes every quarter. If such a note will be the
 cheapest one to deliver, the futures price reflects it months before its issue day. Issued bonds then look too dear,
 and the basis too low. On the issue day the basis jumps, by up to 265 bps (10Y, December 29, 2023), although the
@@ -601,11 +559,12 @@ hardly matters for averages, but it does for the number of days, and for the 10Y
 
 The limit also makes the series switch: 19 of the 220 days in the 10Y and 4 of the 365 in the 2Y stand alone, just above it.
 
-**Days that we do not trust:** these 4 days of the 2Y (May 28 and 29, 2019, June 2 and 28, 2022). The value is 25 to 58 bps above the days around
-it, most likely an error of the yields on that day: on May 29, 2019 it is 80 bps, the largest of the 2Y from 2010 to February 2020. The check for sudden
-yield moves that all other bonds must pass would not find them (the moves are worth 5 to 26 bps, and its limit is 40). We also tried the median gain of the last three
-days instead of the gain of the day. It leaves out June 2022 but not May 29, 2019, changes 15 days of the 2Y and 55 of the 10Y, and no yearly median by
-more than 1.2 bps. So we keep the simpler rule.
+**Days that we do not trust:** 3 days of the 2Y (May 28, 2019, and June 2 and 28, 2022). The value is 25 to 58 bps above the days around
+it, most likely an error of the yields on that day. The outlier rule takes out a fourth one, May 29, 2019 (80 bps).
+
+**Trading before the issue day.** Treasury notes trade "when issued" from the announcement of the auction on, so a note can have a price before it exists.
+This covers few of our days: on about 140 of the 585, the note was two weeks or less from its issue day. On the others it was
+further away, up to two and a half months, when such trading has normally not begun. CRSP has a quote of the chosen note on 11 of the days.
 
 `ctd_cusip` is empty on days with an unissued note, because nobody knew the CUSIP.
 
@@ -670,10 +629,10 @@ files in `_data/` are missing.
 
 - **The code** (`test_calc_basis_*.py`, `test_pipeline.py`): made-up contracts and bonds with
   known answers, from the raw files to the published ones.
-- **The checks for bad data** (`test_bad_data.py`): made-up prices with known answers for each check, and the
+- **The days that are left out** (`test_bad_data.py`): made-up prices with known answers, and the
   days in the data that we looked at one by one, both the ones that go and the ones that stay.
 - **The basket and the choice of the bond** (`test_deliverable_bonds.py`, `test_bond_choice.py`): bonds next to each limit
-  of the rules, wrong CRSP prices that must not win, Bloomberg's bonds and factors, and the prices in the delivery month.
+  of the rules, days without a CRSP price, Bloomberg's bonds and factors, and the prices in the delivery month.
 - **The main series and the other versions** (`test_basis_versions.py`): which notes come next and at what price, that nothing
   comes from a later day, the jumps on issue days, the roll of the front contract, the net basis by hand, and that `basis_bloomberg` has the
   values of the file that was published until December 2026.

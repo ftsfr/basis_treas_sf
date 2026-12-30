@@ -49,7 +49,7 @@ has revised its data.
 - **Positive means that futures are rich:** buying the bond and selling the future earns more than OIS.
 - **20Y is the classic bond contract (US)** and 30Y the Ultra Bond contract (WN).
 - **There are gaps.** Like Siriwardane, Sunderam and Wallen, we drop the days on which the contract did not trade. In the 30Y this is about a third of the days. Nothing is filled in.
-- **Large values stay if the data behind them are good.** Apart from these gaps, our main version leaves out only days with a wrong price. `basis_bloomberg` uses the authors' outlier rule, which looks 45 days ahead.
+- **Outliers go by the rule of the paper,** which compares a value with the 45 days before and after. A few wrong prices pass it, so look at the largest daily moves before you use single days ([examples](docs_src/replication_notes.md#outliers)).
 - **There is more than one way to calculate the basis.** Our main version counts notes that are not issued yet, because the futures price already reflects them. On those days it is an estimate and not a trade that you could do (`uses_unissued`: most days of the 2Y in 2004 and 2005, and 4% of the days in the 10Y). `basis_issued_only` has issued bonds only ([which one to use](docs_src/replication_notes.md#several-ways-to-calculate-the-basis)).
 - **Take care with March 2020.** The sign of the 20Y and 30Y basis in that month depends on the source of the bond price.
 
@@ -57,7 +57,7 @@ has revised its data.
 
 The basis is `implied repo rate - OIS`, for the second-nearest quarterly contract (TU, FV, TY, US, WN) and its cheapest-to-deliver bond. The person who is short the future chooses the bond and the delivery date, so we take the pair with the highest implied repo rate. Bloomberg takes the last delivery day and the best bond for that day, which understates the rate when early delivery is better, as in 2022-2024.
 
-The notes explain the trade, the formulas, the checks for bad data, and each difference from the paper.
+The notes explain the trade, the formulas, the outliers, and each difference from the paper.
 
 ## Data sources
 

@@ -346,7 +346,7 @@ def test_a_user_can_follow_a_number(versions, choice):
     """The basis is the implied repo minus OIS, and the inputs are there on the same days."""
     has = versions["basis"].notna()
     assert ((versions["implied_repo"] - versions["ois"] - versions["basis"])[has] == 0).all()
-    for column in ["implied_repo", "ois", "delivery_date", "futures_price", "basis_issued_only"]:
+    for column in ["implied_repo", "ois", "delivery_date", "futures_price"]:
         assert versions[column].notna().equals(has), column
     assert versions["ctd_cusip"].notna().equals(has & ~versions["uses_unissued"])
     assert not versions[~has]["uses_unissued"].any()
@@ -365,8 +365,12 @@ def test_a_user_can_follow_a_number(versions, choice):
 
 def test_unissued_notes_only_raise_the_basis_and_only_where_they_say_so(versions):
     used = versions["uses_unissued"]
-    assert versions[~used]["basis"].equals(versions[~used]["basis_issued_only"].rename("basis"))
-    assert (versions[used]["basis"] - versions[used]["basis_issued_only"] > MIN_GAIN).all()
+    both = versions.dropna(subset=["basis", "basis_issued_only"])
+    gain = both["basis"] - both["basis_issued_only"]
+    assert (gain[~both["uses_unissued"]] == 0).all() and (gain[both["uses_unissued"]] > MIN_GAIN).all()
+    # Each of the two has its own outliers, on a few days
+    alone = versions["basis"].notna() != versions["basis_issued_only"].notna()
+    assert 0 < alone.sum() < 30
     assert set(versions[used]["tenor"]) == {2, 10}
 
 
@@ -438,8 +442,8 @@ def test_the_basis_jumps_less_when_a_new_note_becomes_the_cheapest(versions, bot
     size = jumps[["issued_only", "main"]].abs().groupby("tenor").median()
     assert size.loc["10Y", "main"] < 0.6 * size.loc["10Y", "issued_only"], size
     assert size.loc["2Y", "main"] < 0.4 * size.loc["2Y", "issued_only"], size
-    # The largest one, 265 bps in December 2023, is gone
-    assert jumps["issued_only"].max() > 250 and jumps["main"].abs().max() < 45
+    # The largest one, in December 2023, is gone
+    assert jumps["issued_only"].max() > 240 and jumps["main"].abs().max() < 45
     # The estimate is a little too high in the 10Y, so the basis falls somewhat
     assert -15 < jumps[jumps["used"]].loc["10Y", "main"].median() < 0
 
@@ -511,7 +515,7 @@ def test_front_contract(versions):
     clear = front[front["basis_front_contract"].abs() > 1]
     assert (np.sign(clear["net_basis_32nds"]) == -np.sign(clear["basis_front_contract"])).all()
     # After the roll it is the contract of the main series
-    same = front[_front_month(front) == front["delivery_month"]].dropna(subset=["basis"])
+    same = front[_front_month(front) == front["delivery_month"]].dropna(subset=["basis_issued_only"])
     assert len(same) > 1_000
     assert (same["basis_front_contract"] == same["basis_issued_only"]).all()
     # Bond holidays with open futures

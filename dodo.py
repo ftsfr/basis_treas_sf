@@ -199,6 +199,7 @@ def task_calc_adj():
     return {
         "actions": ["python src/calc_basis_delivery_adjusted.py"],
         "file_dep": [
+            "src/calc_basis_bloomberg.py",
             "src/calc_basis_delivery_adjusted.py",
             "src/deliverable_bonds.py",
             "src/format_bbg_basis_treas_sf.py",
@@ -228,6 +229,7 @@ def task_calc_crsp():
         "actions": ["python src/calc_basis_crsp_prices.py"],
         "file_dep": [
             "src/calc_basis_crsp_prices.py",
+            "src/calc_basis_bloomberg.py",
             "src/calc_basis_delivery_adjusted.py",
             "src/deliverable_bonds.py",
             "src/format_bbg_basis_treas_sf.py",

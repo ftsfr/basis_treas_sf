@@ -25,11 +25,12 @@ One row is one contract on one day. All versions are for the second-nearest quar
 
 ## Before you use it
 
-- **Use `basis`** for the level and the history, and **`basis_issued_only`** for what could be traded on that day. They differ on 585 days, by up to 268 basis points.
+- **Use `basis`** for the level and the history, and **`basis_issued_only`** for what could be traded on that day. They differ on 583 days, by up to 258 basis points where both have a value.
 - **`basis_bloomberg`** is for comparison with the paper. It is too low when early delivery is better, as in 2022-2024.
 - **`basis_crsp_only`** starts first, in 2001. It is too noisy for single days.
 - **`net_basis_32nds`** is what traders quote, but it is not comparable over time.
 - **An empty value means no value, not zero.** The versions start at different times.
+- **A few wrong prices are still in.** Look at the largest daily moves before you use single days.
 
 ## How it is built
 
@@ -47,7 +48,7 @@ $$
 
 Here $P$ is the bond price, and carry is the interest earned on the bond minus its financing at OIS.
 
-**Filters.** Days without a trade are left out of all versions for the second-nearest contract. `basis_bloomberg` also drops outliers with the paper's rule. The others drop days with a wrong futures price, and never a day because its value is large.
+**Filters.** As in the paper, all versions leave out outliers, and those for the second-nearest contract also days without a trade. A few days without a market price go too. The outlier rule compares a value with the 45 days before and after.
 
 ## How close it is to the paper
 

@@ -16,7 +16,6 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from calc_basis_bloomberg import rolling_outlier_flag
 from calc_basis_delivery_adjusted import (
     TENOR_YEARS,
     _coupon_date,
@@ -321,8 +320,8 @@ def test_days_without_deferred_volume_are_dropped(tmp_path):
     assert list(out.dropna().index) == list(dates[[0, 2, 4, 5]])
 
 
-def test_a_large_value_with_good_inputs_stays(tmp_path):
-    """The size of the basis is no reason to drop a day; the authors' rule would."""
+def test_an_outlier_is_dropped_as_in_the_paper(tmp_path):
+    """One day far from the 45 days before and after goes, and no other."""
     dates = pd.bdate_range("2025-03-24", periods=30)
     _write_raw_files(tmp_path, dates)
     for years in TENOR_YEARS.values():
@@ -332,10 +331,8 @@ def test_a_large_value_with_good_inputs_stays(tmp_path):
         df.loc[15, "FUT_CTD_GROSS_BASIS"] = 90.0
         df.to_parquet(path, index=False)
     out = _spread(tmp_path)
-    assert out.notna().all().all()
-    one = pd.DataFrame({"Date": dates, "Tenor": 1, "arb": out["10Y"].to_numpy()})
-    flagged = rolling_outlier_flag(one, "Tenor", "Date", "arb")["bad_price"]
-    assert list(dates[flagged]) == [dates[15]]
+    assert (out.index[out.isna().any(axis=1)] == dates[[15]]).all()
+    assert out.loc[dates[15]].isna().all()
 
 
 def test_ois_interpolation_at_holding_period(tmp_path):

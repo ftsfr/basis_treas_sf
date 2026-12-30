@@ -52,7 +52,7 @@ def calc_choices(data_dir: Path = DATA_DIR) -> pd.DataFrame:
 def calc_basis(data_dir: Path = DATA_DIR) -> pd.DataFrame:
     """The basis in bps, days in rows and tenors in columns.
 
-    Without the days on which the main method finds a wrong futures price.
+    Without the days that the paper's rules leave out (``find_days_to_leave_out``).
     """
     repo, holding = adjusted.calc_irr(data_dir, calc_choices(data_dir))
     return adjusted.calc_arbitrage_spread(repo, holding, data_dir)

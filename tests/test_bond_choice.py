@@ -1,8 +1,7 @@
 """
 The choice of the bond together with the delivery day, and the CRSP prices behind it.
 
-Made-up baskets with known answers first, then the data. A wrong price must not win the
-search for the best bond, so most of the made-up cases have one.
+Made-up baskets with known answers first, then the data.
 """
 
 import numpy as np
@@ -11,7 +10,6 @@ import pytest
 
 import calc_basis_delivery_adjusted as adjusted
 from calc_basis_delivery_adjusted import (
-    MAX_PRICE_ERROR,
     SAME_TIME_START,
     _delivery_dates_from_contract_month,
     add_yields,
@@ -45,11 +43,8 @@ def _price(note, bps):
 
 def _choose(folder, high, low, bloomberg=None, named="HIGH", futures=101.55, other_gap=None, dates=DATES):
     """The choice for the 2Y. ``high`` and ``low`` are CRSP prices; ``bloomberg`` is its
-    price of the bond that it names (the CRSP price if not given). Three days before the
-    first one have its prices, so that every day has something to compare with."""
-    crsp_days = pd.bdate_range(end=DATES[-1], periods=len(DATES) + 3)
-    crsp = [(*note, np.pad(price, (3, 0), "edge")) for note, price in ((HIGH, high), (LOW, low))]
-    write_crsp(folder, crsp, crsp_days)
+    price of the bond that it names (the CRSP price if not given)."""
+    write_crsp(folder, [(*HIGH, high), (*LOW, low)], DATES)
     own = {"HIGH": high, "LOW": low}[named] if bloomberg is None else bloomberg
     coupon, months = {"HIGH": (4.5, 22), "LOW": (0.25, 21)}[named]
     days = pd.DataFrame(
@@ -124,50 +119,12 @@ def test_the_gap_between_the_sources_moves_the_other_bonds_in_yield(tmp_path):
     assert np.allclose(moved["implied_repo_bps"], same["implied_repo_bps"], atol=0.1)
 
 
-# --- Wrong CRSP prices ----------------------------------------------------------------------
-
-
-def _wrong_on_day_6(yields):
-    out = np.full(len(DATES), float(yields))
-    out[6] += 15
-    return out
-
-
-def test_a_sudden_cheap_price_does_not_win(tmp_path):
-    """LOW is 15 bp too cheap in CRSP for one day, worth about 80 bp of implied repo: enough
-    to look better than HIGH."""
-    good = _choose(tmp_path, _price(HIGH, 470), _price(LOW, 450))
-    bad = _choose(tmp_path, _price(HIGH, 470), _price(LOW, _wrong_on_day_6(450)))
-    assert (bad["cusip"] == "HIGH").all()
-    pd.testing.assert_series_equal(bad["implied_repo_bps"], good["implied_repo_bps"])
-
-
-def test_a_wrong_crsp_price_of_bloombergs_bond_does_not_make_the_others_cheap(tmp_path):
-    """The gap is wrong by 15 bp on that day, so nothing but Bloomberg's own price is left."""
-    out = _choose(
-        tmp_path, _price(HIGH, 470 - (_wrong_on_day_6(0))), _price(LOW, 450), bloomberg=_price(HIGH, 470)
-    )
-    assert (out["cusip"] == "HIGH").all()
-    assert np.allclose(out["implied_repo_bps"], out["implied_repo_of_bloombergs_bond"])
-
-
-def test_only_the_doubtful_bond_and_day_go(tmp_path):
-    """The bond is back on the next day, and a bond that is always cheap stays."""
-    out = _choose(tmp_path, _price(HIGH, 470), _price(LOW, _wrong_on_day_6(470)))
-    assert list(out["cusip"]) == ["LOW"] * 6 + ["HIGH"] + ["LOW"] * 3
-
-
-def test_a_move_that_lasts_is_believed_after_three_days(tmp_path):
-    """The comparison is with the median of five days, so a new level counts from the
-    fourth day on."""
-    yields = np.where(np.arange(len(DATES)) < 5, 450.0, 480.0)
-    out = _choose(tmp_path, _price(HIGH, 470), _price(LOW, yields))
-    assert list(out["cusip"]) == ["HIGH"] * 8 + ["LOW"] * 2
+# --- Gaps in CRSP ---------------------------------------------------------------------------
 
 
 def test_without_a_crsp_price_of_bloombergs_bond_the_other_contracts_give_the_gap(tmp_path):
     """On the last day CRSP does not have the note that Bloomberg names, at a price 1 point
-    too high. The other bond counts, against the bond named before."""
+    too high. The other bonds still count."""
     prices = [(*HIGH, _price(HIGH, 470)), (*LOW, _price(LOW, 476))]
     write_crsp(tmp_path, prices, DATES)
     bonds = load_bonds_with_yields(tmp_path)
@@ -228,8 +185,9 @@ def test_bloomberg_names_the_best_bond_most_of_the_time(choice):
 
 
 def _in_the_delivery_month(tenor, real_bonds, first, last):
-    """Price minus futures price times factor of the front contract, on the first four days
-    of its delivery month: the cheapest bond of the basket, and Bloomberg's bond."""
+    """Price minus futures price times factor of the front contract, the median of the first
+    four days of its delivery month: the cheapest bond of the basket, and Bloomberg's bond. The
+    median, because CRSP has one note 0.6 points too cheap on June 3, 2024."""
     days = adjusted.load_futures_inputs(tenor, leg=1).drop_duplicates("Date")
     days = days[days["Date"].between(first, last)]
     in_month = days["Date"].dt.to_period("M") == days["fut_dlv_dt_first"].dt.to_period("M")
@@ -238,8 +196,8 @@ def _in_the_delivery_month(tenor, real_bonds, first, last):
     df = bond_candidates(days, real_bonds, tenor)
     df["over"] = df["clean_price"] - df["futures_price"] * df["factor"]
     contract = df["current_contract_month_yr"]
-    cheapest = df.groupby([contract, "Date"])["over"].min().groupby(level=0).mean()
-    named = df[df["cusip"] == df["fut_ctd_cusip"]].groupby(contract)["over"].mean()
+    cheapest = df.groupby([contract, "Date"])["over"].min().groupby(level=0).median()
+    named = df[df["cusip"] == df["fut_ctd_cusip"]].groupby(contract)["over"].median()
     return cheapest, named
 
 
@@ -268,23 +226,9 @@ def test_the_2y_is_in_line_with_its_neighbours_since_2023(basis):
     assert median.loc[2023:2025].stack().between(0, 15).all()
 
 
-@pytest.mark.parametrize(
-    "tenor, day",
-    [
-        # Bloomberg's bond is wrong in CRSP: all others look cheap, by up to 890 bp
-        ("30Y", "2022-03-21"),
-        ("20Y", "2024-04-22"),
-        ("20Y", "2024-04-29"),
-        ("10Y", "2009-02-19"),
-        # One other bond is wrong: 34 and 42 bp of yield too cheap for one day
-        ("10Y", "2020-03-23"),
-        ("2Y", "2011-08-02"),
-        # Notes that were not issued yet
-        ("2Y", "2004-06-24"),
-        ("2Y", "2006-03-28"),
-    ],
-)
-def test_known_errors_in_crsp_do_not_win(choice, tenor, day):
+@pytest.mark.parametrize("tenor, day", [("2Y", "2004-06-24"), ("2Y", "2006-03-28")])
+def test_a_quote_before_the_issue_day_does_not_win(choice, tenor, day):
+    """CRSP has prices of some notes from the days between auction and issue."""
     row = choice.loc[(tenor, pd.Timestamp(day))]
     assert row["implied_repo_bps"] - row["implied_repo_of_bloombergs_bond"] < 15
 
@@ -298,26 +242,6 @@ def test_two_days_on_which_bloomberg_named_a_wrong_bond(choice, basis):
         assert row["implied_repo_bps"] - row["implied_repo_of_bloombergs_bond"] > 150
         around = basis["adjusted"][tenor].loc[day:].iloc[:4]
         assert abs(around.iloc[0] - around.iloc[1:].median()) < 60
-
-
-def test_the_checks_of_crsp_leave_most_bonds_in(raw, real_bonds):
-    """The limit drops a bond and day, not a tenor. In the 2Y, where the choice matters most,
-    less than 2 in 100."""
-    days = adjusted.load_futures_inputs("2Y").drop_duplicates("Date")
-    days = days[days["Date"] >= "2023"]
-    size = bond_candidates(days, real_bonds, "2Y").groupby("Date").size()
-    full = (
-        adjusted.deliverable_bonds(
-            days.assign(
-                delivery_month=days["fut_dlv_dt_first"].dt.to_period("M").dt.to_timestamp(),
-                settlement_date=adjusted._settlement_date(days["Date"]),
-            ).dropna(subset=["fut_dlv_dt_first", "fut_ctd_cusip"]),
-            real_bonds,
-            "2Y",
-        ).groupby("Date").size()
-    )
-    assert size.sum() > 0.98 * full.sum()
-    assert MAX_PRICE_ERROR == 40
 
 
 def test_price_gap_is_a_few_basis_points(raw, real_bonds):

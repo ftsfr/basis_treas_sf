@@ -39,9 +39,7 @@
 #    *early*, and the fixed-date assumption understates the implied repo.
 #
 # Both series leave out the days on which the deferred contract did not trade, as in the
-# paper. The Bloomberg series is also cleaned with the authors' outlier rule. From the
-# main series we take out only days with bad input data; large values with
-# good data stay (see "Bad data in the main series" in docs_src/replication_notes.md).
+# paper, and outliers by the authors' rule (see "Outliers" in docs_src/replication_notes.md).
 
 # %%
 import matplotlib.pyplot as plt

@@ -85,6 +85,12 @@ def choice(data):
 
 
 @pytest.fixture(scope="session")
+def ois_at_delivery(data):
+    """OIS (bps) at the delivery day of ``choice``, by Date and tenor."""
+    return pd.read_parquet(data("ois_at_holding_period.parquet")).set_index("Date")
+
+
+@pytest.fixture(scope="session")
 def basis(data):
     """Three versions, days in rows and tenors in columns: the main series, the same with
     issued bonds only, and the paper's method."""

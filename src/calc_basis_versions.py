@@ -242,6 +242,16 @@ def add_unissued(observed: pd.DataFrame, unissued: pd.DataFrame) -> pd.DataFrame
     return pd.DataFrame({**out, "uses_unissued": use})
 
 
+def drop_outliers(spreads: pd.Series) -> pd.Series:
+    """One version by Date and tenor, without its outliers by the authors' rule."""
+    flags = [
+        adjusted.is_outlier(one.droplevel("tenor")).to_frame("bad").assign(tenor=tenor)
+        for tenor, one in spreads.dropna().groupby(level="tenor")
+    ]
+    bad = pd.concat(flags).set_index("tenor", append=True)["bad"]
+    return spreads.drop(bad.index[bad])
+
+
 def load_deferred_contract(data_dir: Path = DATA_DIR) -> pd.DataFrame:
     """Delivery month and volume of the first-deferred contract, by Date and tenor."""
     out = []
@@ -266,14 +276,20 @@ def calc_versions(data_dir: Path = DATA_DIR) -> pd.DataFrame:
     """All versions, one row per date and tenor on which at least one of them has a value."""
     bonds = adjusted.load_bonds_with_yields(data_dir)
     deferred = add_spread(adjusted.calc_choices(data_dir, bonds=bonds), data_dir)
-    left_out = pd.read_parquet(data_dir / adjusted.LEFT_OUT_FILE)
-    deferred = deferred.drop(pd.MultiIndex.from_frame(left_out[["Date", "tenor"]]), errors="ignore")
     choices = calc_unissued_choices(bonds, data_dir)
     unissued = deferred.iloc[:0] if choices.empty else add_spread(choices, data_dir)
+    main = add_unissued(deferred, unissued)
+    # The outliers of the main series are its own: a value far off with issued bonds only
+    # can be normal with a note that is not issued yet
+    left_out = pd.read_parquet(data_dir / adjusted.LEFT_OUT_FILE)
+    no_price = left_out[left_out["reason"] != "outlier"]
+    kept = drop_outliers(main["basis"]).index
+    main = main.loc[kept.difference(pd.MultiIndex.from_frame(no_price[["Date", "tenor"]]))]
     near = add_spread(adjusted.calc_choices(data_dir, leg=1, bonds=bonds), data_dir)
     front = pick_front(near, deferred, bonds["Date"].unique())
+    front = front.loc[drop_outliers(front["spread"]).index]
     columns = {
-        **add_unissued(deferred, unissued),
+        **main,
         "basis_issued_only": _long(adjusted.load_basis_adj(data_dir)),
         "basis_bloomberg": _long(calc_basis_bloomberg.load_basis_bbg(data_dir)),
         "basis_crsp_only": _long(pd.read_parquet(data_dir / calc_basis_crsp_prices.OUTPUT_FILE)),

@@ -16,6 +16,7 @@ Daily implied repo rate of buying a Treasury and delivering it into a futures co
 You need [uv](https://docs.astral.sh/uv/getting-started/installation/), a Bloomberg Terminal open on the same computer, and a WRDS account with CRSP Treasury and LSEG Datastream futures data. Keep your WRDS password in `~/.pgpass`.
 
 ```bash
+uv tool install chartbook-cli  # once, for every project
 git clone https://github.com/ftsfr/basis_treas_sf.git
 cd basis_treas_sf
 cp .env.example .env

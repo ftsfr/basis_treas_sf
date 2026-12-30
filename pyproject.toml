@@ -7,7 +7,7 @@ requires-python = ">=3.12,<3.13"
 # `uv run doit` installs exactly what uv.lock says and builds the pipeline.
 # Add a package with `uv add <package>`, which edits this list and uv.lock.
 dependencies = [
-    "chartbook>=0.8.0",
+    "chartbook>=0.9.0",
     # Data
     "numpy==1.26.4",
     "pandas==2.2.3",

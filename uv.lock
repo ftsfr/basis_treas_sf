@@ -60,7 +60,7 @@ bloomberg = [
 [package.metadata]
 requires-dist = [
     { name = "blpapi", marker = "extra == 'bloomberg'", index = "https://blpapi.bloomberg.com/repository/releases/python/simple/" },
-    { name = "chartbook", specifier = ">=0.9.0" },
+    { name = "chartbook", specifier = ">=0.9.2" },
     { name = "doit", specifier = "==0.36.0" },
     { name = "ipykernel" },
     { name = "jupytext" },
@@ -129,7 +129,7 @@ wheels = [
 
 [[package]]
 name = "chartbook"
-version = "0.9.0"
+version = "0.9.2"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "click" },
@@ -140,9 +140,9 @@ dependencies = [
     { name = "tomli-w" },
     { name = "tomlkit" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/97/02/b5a04c0b3956d8209fdd3c88b3690e84d638ace24025f3a04dbd32489a5a/chartbook-0.9.0.tar.gz", hash = "sha256:745a11991e3b77115fcfdfff73ca10e6e7d0090432e9452cc4d59652df717ecc", size = 6909274, upload-time = "2026-12-30T02:21:51.529Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/69/6f/2c24b65b46c57760889210de504ad5cdc8a5af4c0347068ae65d1b4a6998/chartbook-0.9.2.tar.gz", hash = "sha256:422800fcd8de4c40e4f4a80139d4311d886d20cbb8b892df9554ade76da7543a", size = 6988266, upload-time = "2027-01-01T16:20:23.588Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/52/a1/b26634b3362c4ea86efe3183d4d4c6fd1b8581134d0ba1e14d57036a7b9b/chartbook-0.9.0-py3-none-any.whl", hash = "sha256:5344f143deb83bb0784d6243c4297622aa0cccf1f1780ed44e216fd65710bb8b", size = 7096197, upload-time = "2026-12-30T02:21:54.573Z" },
+    { url = "https://files.pythonhosted.org/packages/f0/89/1f433eda8731c7b8f775a5ece69f429116a6b81f3b97c29a65c6c5d80768/chartbook-0.9.2-py3-none-any.whl", hash = "sha256:5df57e7d6b1ff458c961293865ba7957cf567f90f497cdfa8c5daea63f61b26f", size = 7181151, upload-time = "2027-01-01T16:20:21.015Z" },
 ]
 
 [[package]]
